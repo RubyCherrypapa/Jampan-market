@@ -4,6 +4,8 @@
 사업자가 카테고리를 고르고 스토어 링크를 한 줄 홍보 문구와 함께 올리면,
 손님은 좌판을 눌러 **바로 그 스토어로 입장**합니다. 결제·배송은 각 스토어에서 일어납니다.
 
+![좌판장터 미리보기](docs/preview-desktop.png)
+
 - **화면 (GitHub Pages, 무료)**: <https://rubycherrypapa.github.io/Jampan-market/>
 - **API (오라클 서버, 무료)**: `https://129-203-181-176.sslip.io/market-api`
 
