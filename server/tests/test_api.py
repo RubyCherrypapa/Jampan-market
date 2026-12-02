@@ -576,3 +576,127 @@ def test_cors_allows_github_pages_origin(client):
     )
     assert evil.headers.get("access-control-allow-origin") in (None, "https://rubycherrypapa.github.io")
     assert evil.headers.get("access-control-allow-origin") != "https://evil.example.com"
+
+
+# ────────────────────────── 일방문량 통계 ──────────────────────────
+def _visit(client, ip="203.0.113.5"):
+    return client.post("/api/visit", headers={"x-forwarded-for": ip})
+
+
+def test_visit_same_ip_is_one_uv_many_pv(client):
+    for _ in range(4):
+        r = _visit(client, ip="203.0.113.5")
+        assert r.status_code == 200
+        assert r.json() == {"ok": True}  # 공개 응답에 수치를 넣지 않는다
+
+    stats = client.get("/api/admin/stats", headers=ADMIN).json()
+    assert stats["today"]["uv"] == 1
+    assert stats["today"]["pv"] == 4
+    assert stats["totals"]["total_uv_sum"] == 1
+    assert stats["totals"]["total_pv_sum"] == 4
+
+
+def test_visit_other_ip_adds_uv(client):
+    _visit(client, ip="198.51.100.1")
+    _visit(client, ip="198.51.100.2")
+    _visit(client, ip="198.51.100.2")
+
+    today = client.get("/api/admin/stats", headers=ADMIN).json()["today"]
+    assert today["uv"] == 2
+    assert today["pv"] == 3
+
+
+def test_visit_ignores_plain_browsing(client):
+    """프론트가 /api/visit 을 부를 때만 카운트 — 다른 조회(헬스체크·목록)는 세지 않는다."""
+    client.get("/health")
+    client.get("/api/stats")
+    client.get("/api/stalls")
+    assert client.get("/api/admin/stats", headers=ADMIN).json()["today"]["uv"] == 0
+
+
+def test_visit_stores_no_plain_ip(client):
+    import server
+
+    _visit(client, ip="203.0.113.99")
+    with server.db() as conn:
+        rows = conn.execute("select ip_hash, visit_date, hits from daily_visits").fetchall()
+    assert len(rows) == 1
+    h = rows[0]["ip_hash"]
+    assert len(h) == 64 and all(c in "0123456789abcdef" for c in h)
+    assert "203.0.113.99" not in h
+    assert rows[0]["visit_date"] == server.kst_date_str()
+    assert rows[0]["hits"] == 1
+
+    # 같은 IP 라도 날짜가 바뀌면 다른 해시
+    assert server.visit_ip_hash("203.0.113.99", "2026-01-01") != server.visit_ip_hash(
+        "203.0.113.99", "2026-01-02"
+    )
+
+
+def test_admin_stats_requires_pin(client):
+    assert client.get("/api/admin/stats").status_code == 401
+    assert client.get("/api/admin/stats", headers={"X-Admin-Pin": "0000"}).status_code == 401
+
+
+def test_admin_stats_returns_14_days_and_totals(client):
+    import datetime as dt
+
+    import server
+
+    owner = register_business(client, shop="통계상점").json()["token"]
+    sid = client.post(
+        "/api/stalls",
+        headers=auth(owner),
+        json={"shout": "통계용 좌판", "url": "https://smartstore.naver.com/s/products/1"},
+    ).json()["stall"]["id"]
+    client.post(f"/api/stalls/{sid}/click")
+    register_personal(client, phone="01055556666")
+
+    _visit(client, ip="192.0.2.10")
+    _visit(client, ip="192.0.2.10")
+    _visit(client, ip="192.0.2.11")
+
+    # 14일 창 밖의 옛 기록 — days 에는 없고 누적 합계에는 들어가야 한다
+    old = (dt.datetime.now(server.KST).date() - dt.timedelta(days=20)).isoformat()
+    ts = server.iso(server.now_utc())
+    with server.db() as conn:
+        conn.execute(
+            "insert into daily_visits(visit_date,ip_hash,hits,first_seen_at,last_seen_at)"
+            " values(?,?,?,?,?)",
+            (old, "f" * 64, 7, ts, ts),
+        )
+
+    body = client.get("/api/admin/stats", headers=ADMIN).json()
+    assert body["ok"] is True
+    assert body["today"]["date"] == server.kst_date_str()
+    assert body["today"]["uv"] == 2 and body["today"]["pv"] == 3
+    assert body["yesterday"]["date"] == server.kst_date_str(-1)
+    assert body["yesterday"]["uv"] == 0 and body["yesterday"]["pv"] == 0
+
+    days = body["days"]
+    assert len(days) == 14
+    dates = [d["date"] for d in days]
+    assert dates[0] == server.kst_date_str()          # 최신순
+    assert dates[-1] == server.kst_date_str(-13)
+    assert dates == sorted(dates, reverse=True)
+    assert all(len(d["date"]) == 10 and d["uv"] >= 0 and d["pv"] >= 0 for d in days)
+    assert days[0]["uv"] == 2 and days[0]["pv"] == 3
+    assert sum(d["uv"] for d in days) == 2             # 빈 날은 0 으로 채워짐
+    assert old not in dates
+
+    totals = body["totals"]
+    assert totals == {
+        "total_uv_sum": 3,      # 2 + 옛 기록 1행
+        "total_pv_sum": 10,     # 3 + 옛 기록 7
+        "businesses": 1,
+        "personals": 1,
+        "stalls": 1,
+        "total_clicks": 1,
+    }
+
+
+def test_public_stats_does_not_leak_visits(client):
+    _visit(client, ip="192.0.2.77")
+    pub = client.get("/api/stats").json()
+    assert set(pub) == {"stalls", "businesses", "new_today", "clicks"}
+    assert client.get("/api/meta").status_code == 200

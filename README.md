@@ -82,6 +82,19 @@ curl -fsSL https://raw.githubusercontent.com/RubyCherrypapa/jampan-market/main/s
   배너를 닫아도 상단 `📢 공지` 버튼으로 언제든 다시 볼 수 있습니다.
 - 로그인/로그아웃하면 공지를 다시 불러옵니다(보이는 공지 범위가 달라지므로).
 
+### 방문통계 (관리자 전용)
+- 관리자 모드(`PIN` 입력) → **📊 방문통계** 탭. 손님에게는 어떤 경로로도 숫자가 내려가지 않습니다.
+  - 상단 요약: 오늘 순방문자(UV) · 오늘 조회수(PV) · 어제 대비(PV) · 누적 좌판 클릭 (+ 누적 UV/PV)
+  - 최근 14일 일별 표(날짜·순방문자·조회수·막대 그래프) + `↻ 새로고침`. 방문 없는 날은 0 으로 채웁니다.
+  - 좌판·사업자·개인 회원 수 요약.
+- 집계 방식: 화면이 열릴 때 프론트가 `POST /api/visit` 을 조용히 1회 호출합니다.
+  실패해도 화면 동작에는 영향이 없습니다.
+  - 날짜는 **KST(UTC+9) 기준**이며, 같은 IP 가 하루에 여러 번 열면 UV 1 · PV N 입니다.
+  - IP 원문은 저장하지 않고 `sha256(솔트 | 날짜 | IP)` 해시만 `daily_visits(visit_date, ip_hash, hits)` 에 남깁니다.
+    날짜가 달라지면 같은 IP 도 다른 해시가 됩니다(일 단위로만 식별).
+  - 서버가 직접 받는 헬스체크·목록 조회는 세지 않습니다(프론트 호출만 카운트).
+  - 솔트는 `.env` 의 `JAMPAN_VISIT_SALT` — 바꾸면 그 이후 UV 는 새로 쌓입니다(과거 기록은 유지).
+
 ### 스팸·사기 방지 (처음부터 포함)
 1. **허용 도메인 화이트리스트**
    스마트스토어·브랜드스토어·네이버쇼핑·쿠팡·11번가·G마켓·옥션·SSG·롯데온·인터파크·
@@ -95,7 +108,7 @@ curl -fsSL https://raw.githubusercontent.com/RubyCherrypapa/jampan-market/main/s
    사장님이 내용을 수정하면 신고가 처리되고 다시 노출됩니다.
 3. **관리자 모드**
    사이트 footer 의 `관리자` → PIN 입력.
-   신고 목록 확인, 어떤 좌판이든 즉시 삭제, 숨김 해제(복구), 신고 처리.
+   신고 목록 확인, 어떤 좌판이든 즉시 삭제, 숨김 해제(복구), 신고 처리, 공지 관리, 방문통계.
 
 ## API
 
@@ -120,9 +133,11 @@ curl -fsSL https://raw.githubusercontent.com/RubyCherrypapa/jampan-market/main/s
 | DELETE | `/api/stalls/{id}` | 좌판 삭제 (본인) |
 | POST | `/api/stalls/{id}/click` | 입장 클릭 집계 |
 | POST | `/api/stalls/{id}/report` | 신고 |
+| POST | `/api/visit` | 오늘(KST) 방문 1회 기록 — 응답은 `{"ok": true}` 뿐, 수치 없음 |
 | GET | `/api/me/stalls` | 내 좌판 |
 | GET | `/api/notices` | 활성 공지 (사업자면 판매자 전용 + 전체, 그 외는 전체만) |
 | POST | `/api/admin/login` | 관리자 PIN 확인 (`X-Admin-Pin`) |
+| GET | `/api/admin/stats` | 방문통계 — 오늘/어제·최근 14일·누적 (`X-Admin-Pin` 필수) |
 | GET | `/api/admin/reports` | 신고 목록 |
 | GET | `/api/admin/stalls` | 전체/숨김 좌판 목록 |
 | DELETE | `/api/admin/stalls/{id}` | 관리자 강제 삭제 |
@@ -158,11 +173,12 @@ cd server && python -m pytest tests -q     # 59개
 - 데이터: `/opt/jampan-api/data/jampan.db` (SQLite WAL). 백업은 이 파일만 복사하면 됩니다.
 - 설정: `/opt/jampan-api/.env` → 수정 후 `sudo systemctl restart jampan-api`
 - **코드만 갱신**(재설치 없이): 서버에서 아래 한 줄을 실행하면 `server.py` 를 새로 받고 재시작합니다.
-  DB 테이블(`notices` 등)은 재시작할 때 자동으로 만들어집니다(기존 데이터는 그대로).
+  DB 테이블(`notices`·`daily_visits` 등)은 재시작할 때 자동으로 만들어집니다(기존 데이터는 그대로).
   ```bash
   sudo curl -fsSL https://raw.githubusercontent.com/RubyCherrypapa/Jampan-market/main/server/server.py -o /opt/jampan-api/server.py && sudo systemctl restart jampan-api && sleep 1 && curl -fsS https://129-203-181-176.sslip.io/market-api/health
   ```
 - 관리자 PIN 변경: `.env` 의 `ADMIN_PIN` 수정 후 재시작. 비워 두면 관리자 기능이 꺼집니다.
+- 방문통계 솔트: `.env` 의 `JAMPAN_VISIT_SALT` (바꾸면 이후 UV 가 새로 쌓입니다). 통계는 `daily_visits` 테이블에 쌓입니다.
 - 국세청 검증 켜기: 공공데이터포털에서 *국세청_사업자등록 상태조회* 활용신청 → `NTS_API_KEY` 에 인증키.
 - 허용 도메인 추가/변경: `.env` 의 `ALLOWED_DOMAINS` (쉼표 구분). 지정하지 않으면 내장 목록 사용.
 - 신고 자동 숨김 기준: `REPORT_HIDE_THRESHOLD` (기본 3)

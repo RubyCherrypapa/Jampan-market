@@ -460,6 +460,36 @@ input,select,textarea{font-family:inherit;font-size:16px}
 }
 .admin-notice .acts{display:flex;gap:6px;margin-top:9px;flex-wrap:wrap}
 
+/* ── 관리자 방문통계 ── */
+.vstats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:14px}
+.vcard{
+  display:flex;flex-direction:column;gap:1px;border:1px solid var(--line);border-radius:12px;
+  padding:10px 12px;background:linear-gradient(180deg,var(--panel-2),var(--panel));
+}
+.vlabel{font-size:11px;color:var(--dim-2);font-weight:700}
+.vnum{font-size:22px;font-weight:800;color:var(--gold);line-height:1.25;letter-spacing:.01em}
+.vnum.up{color:var(--green)}
+.vnum.down{color:var(--red)}
+.vnum.flat{color:var(--dim)}
+.vsub{font-size:11px;color:var(--dim-2)}
+.vtable-wrap{border:1px solid var(--line);border-radius:12px;padding:11px 12px;background:var(--panel)}
+.vtable-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.vtable-head .section-mini{margin:0}
+.vtable{width:100%;border-collapse:collapse;font-size:12px}
+.vtable th{
+  font-size:10.5px;font-weight:800;color:var(--dim-2);text-align:left;padding:4px 6px;
+  border-bottom:1px solid var(--line-soft);letter-spacing:.03em;
+}
+.vtable td{padding:5px 6px;border-bottom:1px dashed var(--line-soft);color:var(--dim)}
+.vtable tr:last-child td{border-bottom:0}
+.vtable .vd{font-variant-numeric:tabular-nums;color:var(--text);white-space:nowrap}
+.vtable .vn{width:64px;text-align:right;font-variant-numeric:tabular-nums;color:var(--text);font-weight:700}
+.vtable .vb{width:38%}
+.vtable tr.is-today td{background:rgba(230,192,123,.07)}
+.vtoday{font-size:9.5px;font-weight:800;color:#1a1410;background:var(--gold);border-radius:5px;padding:1px 4px;vertical-align:middle}
+.vbar{display:block;height:7px;border-radius:99px;background:rgba(0,0,0,.35);overflow:hidden}
+.vbar-fill{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--gold-deep),var(--gold))}
+
 /* 반응형 */
 @media (max-width:980px){
   .hero{grid-template-columns:1fr;padding:22px}
@@ -484,6 +514,11 @@ input,select,textarea{font-family:inherit;font-size:16px}
   .announce{padding:8px 10px;gap:6px}
   .announce-title{font-size:13px}
   .announce-hide{font-size:11px;padding:3px 8px}
+  .vnum{font-size:20px}
+  .vtable{font-size:11.5px}
+  .vtable th,.vtable td{padding:5px 4px}
+  .vtable .vn{width:52px}
+  .vtable .vb{width:30%}
 }
 @media (prefers-reduced-motion:reduce){
   *{animation-duration:.001ms !important;transition-duration:.001ms !important}

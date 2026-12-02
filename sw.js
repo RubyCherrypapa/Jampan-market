@@ -1,8 +1,8 @@
-/* 좌판장터 — 설치형 앱(PWA) 껍데기 캐시 (v1.0.3)
+/* 좌판장터 — 설치형 앱(PWA) 껍데기 캐시 (v1.0.4)
    · 화면 파일은 네트워크 우선(배포가 바로 반영), 네트워크가 끊겼을 때만 캐시로 엽니다.
    · API(/market-api/) 와 다른 도메인 요청은 절대 가로채지 않고 그대로 통과시킵니다.
    · 캐시에는 정적 자산만 담습니다. */
-const CACHE = 'jampan-shell-v1.0.3';
+const CACHE = 'jampan-shell-v1.0.4';
 
 const OFFLINE = new URL('./index.html', self.location.href).href;
 

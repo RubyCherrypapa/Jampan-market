@@ -35,7 +35,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-APP_VERSION = "1.0.3"
+APP_VERSION = "1.0.4"
 
 # ────────────────────────────────────────────────────────────
 # 설정 (환경변수)
@@ -58,6 +58,9 @@ CORS_ORIGINS = [
 ]
 NTS_API_KEY = _env("NTS_API_KEY")
 ADMIN_PIN = _env("ADMIN_PIN")
+# 방문통계 IP 해시 솔트 — 원문 IP 는 저장하지 않습니다. 값을 바꾸면 누적 UV 가 새로 쌓입니다.
+VISIT_SALT = _env("JAMPAN_VISIT_SALT", "jampan-visit-v1")
+VISIT_STATS_DAYS = int(_env("VISIT_STATS_DAYS", "14") or 14)
 SEED_ENABLED = _env("JAMPAN_SEED", "1") not in ("0", "false", "no")
 REPORT_HIDE_THRESHOLD = int(_env("REPORT_HIDE_THRESHOLD", "3") or 3)
 MAX_STALLS_PER_USER = int(_env("MAX_STALLS_PER_USER", "30") or 30)
@@ -162,11 +165,24 @@ def iso(d: dt.datetime) -> str:
     return d.astimezone(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
+KST = dt.timezone(dt.timedelta(hours=9))
+
+
 def kst_today_start_utc() -> str:
-    kst = dt.timezone(dt.timedelta(hours=9))
-    today = dt.datetime.now(kst).date()
-    start = dt.datetime(today.year, today.month, today.day, tzinfo=kst)
+    today = dt.datetime.now(KST).date()
+    start = dt.datetime(today.year, today.month, today.day, tzinfo=KST)
     return iso(start)
+
+
+def kst_date_str(offset_days: int = 0) -> str:
+    """KST(UTC+9) 기준 날짜 문자열 YYYY-MM-DD. offset_days=-1 이면 어제."""
+    return (dt.datetime.now(KST).date() + dt.timedelta(days=offset_days)).isoformat()
+
+
+def visit_ip_hash(ip: str, visit_date: str) -> str:
+    """IP 원문을 남기지 않도록 날짜+솔트로 단방향 해시. 날짜가 달라지면 같은 IP 도 다른 값."""
+    raw = f"{VISIT_SALT}|{visit_date}|{(ip or '').strip()}".encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
 
 
 def normalize_phone(raw: str) -> str:
@@ -414,6 +430,17 @@ create table if not exists meta (
     key   text primary key,
     value text
 );
+
+-- 일방문량: 날짜별·IP해시별 방문 횟수 (원문 IP 는 저장하지 않음)
+create table if not exists daily_visits (
+    visit_date    text not null,
+    ip_hash       text not null,
+    hits          integer not null default 1,
+    first_seen_at text not null,
+    last_seen_at  text not null,
+    primary key (visit_date, ip_hash)
+);
+create index if not exists ix_visits_date on daily_visits(visit_date);
 """
 
 
@@ -692,6 +719,30 @@ def stats() -> Dict[str, Any]:
         ).fetchone()["c"]
         clicks = conn.execute("select coalesce(sum(clicks),0) c from stalls where hidden=0").fetchone()["c"]
     return {"stalls": total, "businesses": biz, "new_today": new_today, "clicks": clicks}
+
+
+# ────────────────────────────────────────────────────────────
+# 방문 기록 (프론트 부팅 시 1회 조용한 호출)
+# ────────────────────────────────────────────────────────────
+@app.post("/api/visit")
+def log_visit(request: FastAPIRequest) -> Dict[str, Any]:
+    """오늘(KST) 일방문량을 1 증가. 공개 응답에 통계 수치는 넣지 않습니다."""
+    day = kst_date_str()
+    ip_h = visit_ip_hash(client_ip(request), day)
+    ts = iso(now_utc())
+    try:
+        with db() as conn:
+            conn.execute(
+                "insert into daily_visits(visit_date,ip_hash,hits,first_seen_at,last_seen_at)"
+                " values(?,?,1,?,?)"
+                " on conflict(visit_date,ip_hash) do update set"
+                " hits = hits + 1, last_seen_at = excluded.last_seen_at",
+                (day, ip_h, ts, ts),
+            )
+    except Exception:
+        # 통계 때문에 화면이 막히면 안 됩니다 — 조용히 실패
+        return {"ok": False}
+    return {"ok": True}
 
 
 # ────────────────────────────────────────────────────────────
@@ -1193,6 +1244,58 @@ def require_admin(request: FastAPIRequest, x_admin_pin: Optional[str] = Header(d
 def admin_login(request: FastAPIRequest, x_admin_pin: Optional[str] = Header(default=None)) -> Dict[str, Any]:
     require_admin(request, x_admin_pin)
     return {"ok": True, "message": "관리자 모드로 들어왔습니다."}
+
+
+@app.get("/api/admin/stats")
+def admin_visit_stats(
+    request: FastAPIRequest,
+    x_admin_pin: Optional[str] = Header(default=None),
+) -> Dict[str, Any]:
+    """관리자 전용 방문통계 — 오늘/어제, 최근 14일 일별, 누적 합계."""
+    require_admin(request, x_admin_pin)
+    today = kst_date_str()
+    yesterday = kst_date_str(-1)
+    dates = [kst_date_str(-i) for i in range(VISIT_STATS_DAYS)]  # 최신순
+    oldest = dates[-1]
+    with db() as conn:
+        rows = conn.execute(
+            "select visit_date, count(*) uv, coalesce(sum(hits),0) pv from daily_visits"
+            " where visit_date >= ? group by visit_date",
+            (oldest,),
+        ).fetchall()
+        by_day = {r["visit_date"]: {"uv": int(r["uv"] or 0), "pv": int(r["pv"] or 0)} for r in rows}
+        uv_sum = conn.execute("select count(*) c from daily_visits").fetchone()["c"]
+        pv_sum = conn.execute("select coalesce(sum(hits),0) c from daily_visits").fetchone()["c"]
+        businesses = conn.execute("select count(*) c from users where kind='business'").fetchone()["c"]
+        personals = conn.execute("select count(*) c from users where kind='personal'").fetchone()["c"]
+        stalls = conn.execute("select count(*) c from stalls where hidden=0").fetchone()["c"]
+        clicks = conn.execute("select coalesce(sum(clicks),0) c from stalls where hidden=0").fetchone()["c"]
+    days = [
+        {
+            "date": d,
+            "uv": by_day.get(d, {}).get("uv", 0),
+            "pv": by_day.get(d, {}).get("pv", 0),
+        }
+        for d in dates
+    ]
+
+    def _day(d: str) -> Dict[str, Any]:
+        return {"date": d, "uv": by_day.get(d, {}).get("uv", 0), "pv": by_day.get(d, {}).get("pv", 0)}
+
+    return {
+        "ok": True,
+        "today": _day(today),
+        "yesterday": _day(yesterday),
+        "days": days,
+        "totals": {
+            "total_uv_sum": int(uv_sum or 0),
+            "total_pv_sum": int(pv_sum or 0),
+            "businesses": int(businesses or 0),
+            "personals": int(personals or 0),
+            "stalls": int(stalls or 0),
+            "total_clicks": int(clicks or 0),
+        },
+    }
 
 
 @app.get("/api/admin/reports")

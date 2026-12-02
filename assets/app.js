@@ -3,7 +3,7 @@
    · 비회원: 카테고리별 좌판 조회 · 검색 · 상점 입장(새 탭) · 신고
    · 사업자: 좌판 등록·수정·삭제 + 카테고리 자동 분류
    · 개인: 휴대폰 가입 후 좌판 둘러보기
-   · 관리자: PIN 으로 신고 목록 확인 · 좌판 삭제/복구
+   · 관리자: PIN 으로 신고 목록 확인 · 좌판 삭제/복구 · 공지 관리 · 방문통계
 */
 (function () {
   'use strict';
@@ -931,6 +931,7 @@
       '<div class="admin-tabs">' +
         '<button class="atab' + (active === 'reports' ? ' is-on' : '') + '" data-atab="reports" type="button">🚨 신고</button>' +
         '<button class="atab' + (active === 'notices' ? ' is-on' : '') + '" data-atab="notices" type="button">📢 공지 관리</button>' +
+        '<button class="atab' + (active === 'stats' ? ' is-on' : '') + '" data-atab="stats" type="button">📊 방문통계</button>' +
         '<button class="btn btn-ghost btn-sm" id="adminOut" type="button">관리자 나가기</button>' +
       '</div>'
     );
@@ -949,7 +950,7 @@
   function openAdmin() {
     if (state.adminPin) return renderAdmin();
     openModal('관리자 모드', (
-      '<div class="form-msg info">서버에 설정된 <b>ADMIN_PIN</b> 을 입력해 주세요. 신고 목록 확인·좌판 삭제·복구와 공지 등록을 할 수 있습니다.</div>' +
+      '<div class="form-msg info">서버에 설정된 <b>ADMIN_PIN</b> 을 입력해 주세요. 신고 목록 확인·좌판 삭제·복구, 공지 등록, 방문통계 확인을 할 수 있습니다.</div>' +
       '<div class="field"><label for="pin">관리자 PIN</label>' +
       '<input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="••••"></div>' +
       '<div id="adminMsg"></div>' +
@@ -977,8 +978,97 @@
   async function renderAdmin(tab) {
     if (tab) state.adminTab = tab;
     if (state.adminTab === 'notices') return renderAdminNotices();
+    if (state.adminTab === 'stats') return renderAdminStats();
     state.adminTab = 'reports';
     return renderAdminReports();
+  }
+
+  // ── 관리자 · 방문통계 ────────────────────────
+  function vBar(pv, max) {
+    const pct = max > 0 ? Math.max(pv > 0 ? 3 : 0, Math.round((pv / max) * 100)) : 0;
+    return '<span class="vbar"><span class="vbar-fill" style="width:' + pct + '%"></span></span>';
+  }
+
+  async function renderAdminStats() {
+    openModal('관리자 모드', '<p class="muted small">방문통계를 불러오는 중…</p>');
+    try {
+      const data = await api('/api/admin/stats', { adminPin: state.adminPin });
+      const today = data.today || {};
+      const yest = data.yesterday || {};
+      const tot = data.totals || {};
+      const days = data.days || [];
+      const tUv = today.uv || 0, tPv = today.pv || 0;
+      const yUv = yest.uv || 0, yPv = yest.pv || 0;
+      const diff = tPv - yPv;
+      const diffTxt = diff === 0 ? '±0' : (diff > 0 ? '▲ +' + diff : '▼ ' + diff);
+      const diffCls = diff > 0 ? 'up' : (diff < 0 ? 'down' : 'flat');
+      const maxPv = days.reduce((m, d) => Math.max(m, d.pv || 0), 0);
+
+      const cards =
+        '<div class="vstats">' +
+          '<div class="vcard"><span class="vlabel">오늘 순방문자 (UV)</span>' +
+            '<b class="vnum">' + tUv + '</b><span class="vsub">' + esc(today.date || '') + ' KST</span></div>' +
+          '<div class="vcard"><span class="vlabel">오늘 조회수 (PV)</span>' +
+            '<b class="vnum">' + tPv + '</b><span class="vsub">페이지 열람 1회 = 1</span></div>' +
+          '<div class="vcard"><span class="vlabel">어제 대비 (PV)</span>' +
+            '<b class="vnum ' + diffCls + '">' + diffTxt + '</b>' +
+            '<span class="vsub">어제 UV ' + yUv + ' · PV ' + yPv + '</span></div>' +
+          '<div class="vcard"><span class="vlabel">누적 좌판 클릭</span>' +
+            '<b class="vnum">' + (tot.total_clicks || 0) + '</b>' +
+            '<span class="vsub">누적 UV ' + (tot.total_uv_sum || 0) + ' · PV ' + (tot.total_pv_sum || 0) + '</span></div>' +
+        '</div>';
+
+      const tableRows = days.map((d, i) => (
+        '<tr' + (i === 0 ? ' class="is-today"' : '') + '>' +
+          '<td class="vd">' + esc(String(d.date || '').slice(5)) +
+            (i === 0 ? ' <span class="vtoday">오늘</span>' : '') + '</td>' +
+          '<td class="vn">' + (d.uv || 0) + '</td>' +
+          '<td class="vn">' + (d.pv || 0) + '</td>' +
+          '<td class="vb">' + vBar(d.pv || 0, maxPv) + '</td>' +
+        '</tr>'
+      )).join('');
+
+      const table =
+        '<div class="vtable-wrap">' +
+          '<div class="vtable-head">' +
+            '<span class="section-mini">최근 ' + (days.length || 14) + '일 일별 방문</span>' +
+            '<button class="btn btn-ghost btn-sm" id="vRefresh" type="button">↻ 새로고침</button>' +
+          '</div>' +
+          '<table class="vtable">' +
+            '<thead><tr><th>날짜</th><th class="vn">순방문자</th><th class="vn">조회수</th><th class="vb">추이</th></tr></thead>' +
+            '<tbody>' + tableRows + '</tbody>' +
+          '</table>' +
+          '<p class="muted small" style="margin-top:8px">UV 는 같은 IP 를 하루 한 명으로, PV 는 화면을 열 때마다 1회로 셉니다. ' +
+            'IP 원문은 저장하지 않고 날짜별 해시로만 기록합니다.</p>' +
+        '</div>';
+
+      const totals =
+        '<p class="small muted" style="margin:12px 0 0">좌판 <b>' + (tot.stalls || 0) + '</b>개 · ' +
+          '사업자 <b>' + (tot.businesses || 0) + '</b>명 · 개인 <b>' + (tot.personals || 0) + '</b>명</p>';
+
+      const empty = !tUv && !tPv && maxPv === 0
+        ? '<div class="form-msg info" style="margin-top:12px">아직 방문 기록이 없습니다. 손님이 화면을 열면 여기에 쌓입니다.</div>'
+        : '';
+
+      openModal('관리자 모드',
+        adminTabs('stats') + cards + table + totals + empty,
+        (root) => {
+          bindAdminTabs(root);
+          const rf = root.querySelector('#vRefresh');
+          if (rf) rf.onclick = () => renderAdmin('stats');
+        }
+      );
+    } catch (e) {
+      openModal('관리자 모드', adminTabs('stats') + '<div class="form-msg err">' + esc(e.message) + '</div>', bindAdminTabs);
+    }
+  }
+
+  // 방문 기록 — 페이지 부팅 시 백그라운드로 1회, 실패해도 화면엔 영향 없음
+  function pingVisit() {
+    if (!API_BASE) return;
+    try {
+      fetch(API_BASE + '/api/visit', { method: 'POST', keepalive: true, cache: 'no-store' }).catch(() => {});
+    } catch (e) { /* 조용히 무시 */ }
   }
 
   async function renderAdminReports() {
@@ -1282,6 +1372,7 @@
   // ── 시작 ─────────────────────────────────────
   async function start() {
     bind();
+    pingVisit();
     if (!API_BASE) {
       showNotice('API 주소가 설정되지 않았습니다. assets/config.js 의 <b>API_BASE</b> 를 확인해 주세요.', 'error');
     }
