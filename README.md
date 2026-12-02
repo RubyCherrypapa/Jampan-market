@@ -13,6 +13,12 @@
 curl -fsSL https://raw.githubusercontent.com/RubyCherrypapa/jampan-market/main/server/install.sh | sudo bash
 ```
 
+> `jampan-market` 저장소가 아직 없을 때는 같은 파일이 `rcj-dashboard` 저장소 하위에도 있습니다.
+> ```bash
+> curl -fsSL https://raw.githubusercontent.com/RubyCherrypapa/rcj-dashboard/main/jampan-market/server/install.sh | sudo bash
+> ```
+> (install.sh 는 두 주소를 차례로 시도하므로 어느 쪽으로 실행해도 됩니다)
+
 설치 스크립트가 하는 일
 
 1. `/opt/jampan-api` 에 API 설치 · `.venv` 구성

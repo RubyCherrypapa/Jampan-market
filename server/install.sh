@@ -24,6 +24,9 @@ CADDYFILE="${JAMPAN_CADDYFILE:-/etc/caddy/Caddyfile}"
 DOMAIN="${JAMPAN_DOMAIN:-129-203-181-176.sslip.io}"
 PORT="${JAMPAN_PORT:-8001}"
 SRC_BASE="${JAMPAN_SRC_BASE:-https://raw.githubusercontent.com/RubyCherrypapa/jampan-market/main/server}"
+# 정식 저장소가 아직 없을 때를 대비한 예비 주소 (기존 현황판 저장소 하위 폴더)
+SRC_FALLBACK="${JAMPAN_SRC_FALLBACK:-https://raw.githubusercontent.com/RubyCherrypapa/rcj-dashboard/main/jampan-market/server}"
+SRC_BASES="$SRC_BASE $SRC_FALLBACK"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || echo "")"
 NONINTERACTIVE="${JAMPAN_NONINTERACTIVE:-0}"
 
@@ -127,12 +130,19 @@ ok "$APP_DIR"
 # ── 코드 준비 ──
 step "좌판장터 API 코드 준비"
 fetch_file() {
-  local name="$1"
+  local name="$1" base
   if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/$name" ] && [ "$SCRIPT_DIR" != "$APP_DIR" ]; then
     cp "$SCRIPT_DIR/$name" "$APP_DIR/$name"; return 0
   fi
   [ -f "$APP_DIR/$name" ] && return 0
-  curl -fsSL "$SRC_BASE/$name" -o "$APP_DIR/$name"
+  for base in $SRC_BASES; do
+    if curl -fsSL "$base/$name" -o "$APP_DIR/$name.tmp" 2>/dev/null; then
+      mv "$APP_DIR/$name.tmp" "$APP_DIR/$name"
+      return 0
+    fi
+    rm -f "$APP_DIR/$name.tmp"
+  done
+  return 1
 }
 fetch_file server.py || die "server.py 를 내려받지 못했습니다: $SRC_BASE/server.py"
 fetch_file requirements.txt || die "requirements.txt 를 내려받지 못했습니다."
