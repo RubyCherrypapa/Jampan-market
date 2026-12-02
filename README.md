@@ -9,6 +9,18 @@
 - **화면 (GitHub Pages, 무료)**: <https://rubycherrypapa.github.io/Jampan-market/>
 - **API (오라클 서버, 무료)**: `https://129-203-181-176.sslip.io/market-api`
 
+## 폰 홈화면 앱으로 설치 (PWA)
+
+화면은 설치형 앱(PWA)으로도 열립니다. 주소창 없이 전체 화면으로 뜨고, 첫 화면은 오프라인에서도 열립니다.
+
+- **안드로이드 크롬**: 사이트를 연 뒤 주소창 오른쪽 `⋮` → **앱 설치** (또는 화면 아래 "홈 화면에 추가" 안내)
+- **아이폰 사파리**: 공유(□↑) → **홈 화면에 추가**
+
+구성 파일
+- `manifest.json` — `icons/icon-192.png`·`icon-512.png`(any), `icon-maskable-512.png`(maskable), `start_url`·`scope` `./`, `display` `standalone`
+- `sw.js` — 첫 화면·CSS·JS·아이콘만 캐시(네트워크 우선, 끊기면 캐시). `/market-api/` 와 다른 도메인 요청은 가로채지 않습니다.
+- `assets/icon.svg` — 아이콘 원본. PNG 4종은 `python3 tools/make-icons.py` 로 다시 뽑습니다(`pip install resvg-py` 필요).
+
 ## 한 줄 설치 (오라클 서버)
 
 ```bash
