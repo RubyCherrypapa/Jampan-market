@@ -433,6 +433,128 @@ def test_admin_disabled_when_pin_not_configured(client, monkeypatch):
 
     monkeypatch.setattr(server, "ADMIN_PIN", "")
     assert client.get("/api/admin/reports", headers=ADMIN).status_code == 503
+    assert client.get("/api/admin/notices", headers=ADMIN).status_code == 503
+
+
+# ────────────────────────── 공지 ──────────────────────────
+def _mk_notice(client, title="공지 제목", body="공지 본문입니다.", target="seller", active=True, pin="9999"):
+    return client.post(
+        "/api/admin/notices",
+        headers={"X-Admin-Pin": pin},
+        json={"title": title, "body": body, "target": target, "active": active},
+    )
+
+
+def test_notices_empty_by_default_and_not_cached(client):
+    """기본 공지를 자동 시드하지 않는다(본문 컨펌 전)."""
+    r = client.get("/api/notices")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["items"] == []
+    assert body["version"] == "empty"
+    assert body["audience"] == "guest"
+    # 권한별 내용이므로 공용 캐시에 담기면 안 된다
+    assert r.headers["cache-control"].startswith("no-store")
+    assert "Authorization" in r.headers.get("vary", "")
+
+
+def test_seller_notice_only_for_business(client):
+    assert _mk_notice(client, title="사장님 공지", body="판매자만 보는 안내", target="seller").status_code == 200
+    assert _mk_notice(client, title="전체 공지", body="모두 보는 안내", target="all").status_code == 200
+
+    # 비로그인 손님: seller 공지는 절대 내려오지 않는다
+    guest = client.get("/api/notices").json()
+    assert [n["title"] for n in guest["items"]] == ["전체 공지"]
+    assert guest["audience"] == "guest"
+    assert "판매자만" not in client.get("/api/notices").text
+
+    # 개인 회원도 all 만
+    ptoken = register_personal(client).json()["token"]
+    personal = client.get("/api/notices", headers=auth(ptoken)).json()
+    assert [n["title"] for n in personal["items"]] == ["전체 공지"]
+    assert personal["audience"] == "guest"
+
+    # 사업자(판매자)는 둘 다, 최신순
+    btoken = register_business(client).json()["token"]
+    biz = client.get("/api/notices", headers=auth(btoken)).json()
+    assert [n["title"] for n in biz["items"]] == ["전체 공지", "사장님 공지"]
+    assert biz["audience"] == "business"
+    assert {n["target"] for n in biz["items"]} == {"all", "seller"}
+    assert biz["items"][1]["target_label"] == "판매자 전용"
+
+
+def test_inactive_notice_is_not_published(client):
+    created = _mk_notice(client, title="숨긴 공지", body="노출하지 않는 본문", target="all", active=False)
+    assert created.status_code == 200
+    assert created.json()["notice"]["active"] is False
+    assert client.get("/api/notices").json()["items"] == []
+    # 관리자 목록에는 활성/비활성 모두 보인다
+    admin = client.get("/api/admin/notices", headers=ADMIN).json()
+    assert admin["total"] == 1 and admin["active"] == 0
+
+
+def test_admin_notice_crud_requires_pin(client):
+    assert client.get("/api/admin/notices").status_code == 401
+    assert _mk_notice(client, pin="0000").status_code == 401
+    assert client.patch("/api/admin/notices/1", headers={"X-Admin-Pin": "0000"}, json={"active": False}).status_code == 401
+    assert client.delete("/api/admin/notices/1", headers={"X-Admin-Pin": "0000"}).status_code == 401
+    # 비회원이 일반 토큰으로 관리자 API 를 부를 수 없다
+    assert client.get("/api/admin/notices", headers={"Authorization": "Bearer nope"}).status_code == 401
+
+
+def test_admin_notice_create_update_delete(client):
+    created = _mk_notice(client, title="첫 공지", body="여러 줄\n본문입니다.", target="all")
+    assert created.status_code == 200, created.text
+    nid = created.json()["notice"]["id"]
+    assert created.json()["notice"]["active"] is True
+
+    listed = client.get("/api/admin/notices", headers=ADMIN).json()
+    assert listed["total"] == 1 and listed["items"][0]["id"] == nid
+
+    # 수정: 대상 바꾸기
+    upd = client.patch(f"/api/admin/notices/{nid}", headers=ADMIN,
+                       json={"title": "고친 공지", "target": "seller"})
+    assert upd.status_code == 200
+    assert upd.json()["notice"]["title"] == "고친 공지"
+    assert upd.json()["notice"]["target"] == "seller"
+    # 판매자 전용으로 바꿨으니 손님에게는 사라진다
+    assert client.get("/api/notices").json()["items"] == []
+
+    # 숨김/노출 토글
+    assert client.patch(f"/api/admin/notices/{nid}", headers=ADMIN, json={"active": False}).json()["notice"]["active"] is False
+    assert client.patch(f"/api/admin/notices/{nid}", headers=ADMIN, json={"active": True}).json()["notice"]["active"] is True
+
+    # 삭제
+    assert client.delete(f"/api/admin/notices/{nid}", headers=ADMIN).status_code == 200
+    assert client.get("/api/admin/notices", headers=ADMIN).json()["total"] == 0
+    assert client.patch(f"/api/admin/notices/{nid}", headers=ADMIN, json={"active": True}).status_code == 404
+    assert client.delete(f"/api/admin/notices/{nid}", headers=ADMIN).status_code == 404
+
+
+def test_notice_validation(client):
+    assert _mk_notice(client, title="", body="본문").status_code == 400
+    assert _mk_notice(client, title="제목", body="").status_code == 400
+    assert _mk_notice(client, title="제목" * 60, body="본문").status_code == 400
+    assert _mk_notice(client, title="제목", body="본문", target="everyone").status_code == 400
+    nid = _mk_notice(client, title="정상 공지", body="정상 본문", target="all").json()["notice"]["id"]
+    assert client.patch(f"/api/admin/notices/{nid}", headers=ADMIN, json={"title": " "}).status_code == 400
+    assert client.patch(f"/api/admin/notices/{nid}", headers=ADMIN, json={"target": "boss"}).status_code == 400
+    assert client.patch("/api/admin/notices/99999", headers=ADMIN, json={"active": False}).status_code == 404
+
+
+def test_notice_version_changes_when_notice_added_or_edited(client):
+    assert _mk_notice(client, title="버전 공지", body="처음 본문", target="all").status_code == 200
+    v1 = client.get("/api/notices").json()["version"]
+    nid = client.get("/api/admin/notices", headers=ADMIN).json()["items"][0]["id"]
+    client.patch(f"/api/admin/notices/{nid}", headers=ADMIN, json={"body": "고친 본문"})
+    v2 = client.get("/api/notices").json()["version"]
+    assert v1 != v2
+    _mk_notice(client, title="두 번째 공지", body="새 공지", target="all")
+    v3 = client.get("/api/notices").json()["version"]
+    assert v3 not in (v1, v2)
+    # 숨기면 목록에서 빠지므로 버전도 달라진다
+    client.patch(f"/api/admin/notices/{nid}", headers=ADMIN, json={"active": False})
+    assert client.get("/api/notices").json()["version"] != v3
 
 
 # ────────────────────────── CORS ──────────────────────────

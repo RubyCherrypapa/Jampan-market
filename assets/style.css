@@ -402,6 +402,64 @@ input,select,textarea{font-family:inherit;font-size:16px}
   background-size:220% 100%;animation:shimmer 1.3s infinite linear}
 @keyframes shimmer{from{background-position:120% 0}to{background-position:-120% 0}}
 
+/* ── 공지 배너 ── */
+.announce{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  border:1px solid var(--line);border-left:4px solid var(--gold-deep);
+  border-radius:12px;margin-bottom:14px;padding:8px 10px 8px 12px;
+  background:linear-gradient(90deg, rgba(230,192,123,.16), rgba(26,20,15,.92) 62%);
+  box-shadow:0 6px 16px rgba(0,0,0,.25);
+}
+.announce-main{flex:1;min-width:0;display:flex;align-items:center;gap:9px;text-align:left;padding:2px 0;color:var(--text)}
+.announce-tag{
+  flex:none;font-size:11.5px;font-weight:800;letter-spacing:.02em;color:#1a1410;
+  background:linear-gradient(180deg,var(--gold),#d6a95f);border-radius:6px;padding:2px 7px;
+}
+.announce-title{flex:1;min-width:0;font-size:14px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.announce-main:hover .announce-title{color:var(--gold)}
+.announce-more{flex:none;font-size:11.5px;color:var(--dim);border:1px solid var(--line);border-radius:20px;padding:1px 8px}
+.announce-go{flex:none;color:var(--dim);font-size:16px;line-height:1}
+.announce-hide{
+  flex:none;font-size:11.5px;color:var(--dim-2);border:1px solid var(--line-soft);
+  border-radius:20px;padding:3px 9px;
+}
+.announce-hide:hover{color:var(--text);border-color:var(--line)}
+
+/* ── 공지 본문 모달 ── */
+.notice-list{display:flex;flex-direction:column;gap:10px}
+.notice-item{border:1px solid var(--line);border-radius:12px;padding:12px 13px;background:var(--panel)}
+.notice-item-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.notice-tag-inline{font-size:11px;font-weight:800;color:var(--gold);border:1px solid #6a5222;border-radius:6px;padding:2px 7px}
+.notice-tag-inline.is-seller{color:#ffd9a3;border-color:#7a5a2a;background:rgba(230,192,123,.10)}
+.notice-item h4{font-size:14.5px;margin-bottom:5px;line-height:1.4}
+.notice-body{font-size:13.5px;color:#e2d6bf;line-height:1.65;word-break:break-word}
+.notice-foot{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+.notice-foot .btn{flex:1}
+
+/* ── 관리자 공지 관리 ── */
+.admin-tabs{display:flex;align-items:center;gap:6px;margin-bottom:12px;flex-wrap:wrap}
+.admin-tabs .atab{
+  font-size:12.5px;font-weight:700;color:var(--dim);border:1px solid var(--line);
+  border-radius:9px;padding:7px 11px;background:var(--panel);
+}
+.admin-tabs .atab.is-on{color:#1a1410;background:linear-gradient(180deg,var(--gold),#d6a95f);border-color:transparent}
+.admin-tabs #adminOut{margin-left:auto}
+.admin-notice-form{border:1px solid var(--line);border-radius:12px;padding:12px 13px;background:var(--panel);margin-bottom:14px}
+.check{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--dim);margin-top:2px}
+.check input{accent-color:var(--gold-deep);width:16px;height:16px}
+.section-mini{font-size:11.5px;font-weight:800;color:var(--dim);letter-spacing:.05em;margin:2px 0 9px}
+.admin-notice{border:1px solid var(--line);border-radius:12px;padding:11px 13px;margin-bottom:9px;background:var(--panel)}
+.admin-notice.is-off{opacity:.62;border-style:dashed}
+.admin-notice .top{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center}
+.n-target{font-size:11px;font-weight:800;border:1px solid #6a5222;color:var(--amber);border-radius:6px;padding:2px 7px}
+.n-target.all{color:var(--blue);border-color:#37507a}
+.n-title{font-size:13.5px;font-weight:700;margin-top:6px;line-height:1.45}
+.n-body{
+  font-size:12.5px;color:var(--dim);line-height:1.6;margin-top:3px;word-break:break-word;
+  display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;
+}
+.admin-notice .acts{display:flex;gap:6px;margin-top:9px;flex-wrap:wrap}
+
 /* 반응형 */
 @media (max-width:980px){
   .hero{grid-template-columns:1fr;padding:22px}
@@ -423,6 +481,9 @@ input,select,textarea{font-family:inherit;font-size:16px}
   .row2{grid-template-columns:1fr}
   .top-actions{gap:6px}
   .btn-sm{padding:7px 10px;font-size:12.5px}
+  .announce{padding:8px 10px;gap:6px}
+  .announce-title{font-size:13px}
+  .announce-hide{font-size:11px;padding:3px 8px}
 }
 @media (prefers-reduced-motion:reduce){
   *{animation-duration:.001ms !important;transition-duration:.001ms !important}

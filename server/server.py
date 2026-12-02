@@ -30,12 +30,12 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request as FastAPIRequest
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request as FastAPIRequest, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.3"
 
 # ────────────────────────────────────────────────────────────
 # 설정 (환경변수)
@@ -399,6 +399,17 @@ create table if not exists reports (
 create index if not exists ix_reports_stall on reports(stall_id, status);
 create index if not exists ix_reports_status on reports(status, id);
 
+create table if not exists notices (
+    id          integer primary key autoincrement,
+    title       text not null,
+    body        text not null,
+    target      text not null default 'seller' check (target in ('seller','all')),
+    active      integer not null default 1,
+    created_at  text not null,
+    updated_at  text not null
+);
+create index if not exists ix_notices_visible on notices(active, target, id);
+
 create table if not exists meta (
     key   text primary key,
     value text
@@ -507,6 +518,20 @@ class ReportIn(BaseModel):
 
 class BizCheckIn(BaseModel):
     biz_no: str
+
+
+class NoticeIn(BaseModel):
+    title: str
+    body: str
+    target: str = "seller"
+    active: bool = True
+
+
+class NoticePatchIn(BaseModel):
+    title: Optional[str] = None
+    body: Optional[str] = None
+    target: Optional[str] = None
+    active: Optional[bool] = None
 
 
 # ────────────────────────────────────────────────────────────
@@ -1049,6 +1074,109 @@ def report_stall(
 
 
 # ────────────────────────────────────────────────────────────
+# 공지
+# ────────────────────────────────────────────────────────────
+NOTICE_TARGETS = ("seller", "all")
+NOTICE_TARGET_LABELS = {"seller": "판매자 전용", "all": "전체 공개"}
+
+
+def notice_row(r: sqlite3.Row) -> Dict[str, Any]:
+    target = r["target"] if r["target"] in NOTICE_TARGETS else "all"
+    return {
+        "id": r["id"],
+        "title": r["title"],
+        "body": r["body"],
+        "target": target,
+        "target_label": NOTICE_TARGET_LABELS[target],
+        "active": bool(r["active"]),
+        "created_at": r["created_at"],
+        "updated_at": r["updated_at"],
+    }
+
+
+def notices_version(items: List[Dict[str, Any]]) -> str:
+    """공지 목록이 바뀌면 달라지는 짧은 버전 문자열.
+    (프론트의 “오늘 다시 보지 않기” 가 날짜가 바뀌거나 공지가 새로 생기·수정되면 다시 뜨도록)
+    수정이 같은 초 안에 일어나도 잡히도록 시각뿐 아니라 내용까지 넣어 해시한다."""
+    if not items:
+        return "empty"
+    raw = json.dumps(
+        [
+            [n["id"], n["updated_at"], n["title"], n["body"], n["target"], int(n["active"])]
+            for n in items
+        ],
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
+
+
+def visible_notice_targets(user: Optional[Dict[str, Any]]) -> Tuple[str, ...]:
+    """사업자(판매자)만 '판매자 전용' 공지를 볼 수 있다."""
+    if user and user.get("kind") == "business":
+        return ("all", "seller")
+    return ("all",)
+
+
+@app.get("/api/notices")
+def list_notices(
+    response: Response,
+    user: Optional[Dict[str, Any]] = Depends(current_user_optional),
+) -> Dict[str, Any]:
+    """활성 공지 — 사업자면 판매자 전용 + 전체, 그 외(비회원·개인)는 전체 공지만."""
+    targets = visible_notice_targets(user)
+    placeholders = ",".join("?" for _ in targets)
+    with db() as conn:
+        rows = conn.execute(
+            "select * from notices where active = 1"
+            f" and target in ({placeholders}) order by id desc limit 20",
+            list(targets),
+        ).fetchall()
+    items = [notice_row(r) for r in rows]
+    # 판매자 전용 공지가 공용 캐시로 새어 나가지 않게: 어떤 캐시에도 담지 않는다.
+    response.headers["Cache-Control"] = "no-store, private"
+    response.headers["Vary"] = "Authorization"
+    return {
+        "ok": True,
+        "items": items,
+        "version": notices_version(items),
+        "audience": "business" if user and user.get("kind") == "business" else "guest",
+    }
+
+
+def _clean_notice_title(raw: str) -> str:
+    t = re.sub(r"\s+", " ", (raw or "")).strip()
+    if len(t) < 2:
+        raise bad("공지 제목을 2자 이상 적어 주세요.")
+    if len(t) > 80:
+        raise bad("공지 제목은 80자 이하로 적어 주세요.")
+    return t
+
+
+def _clean_notice_body(raw: str) -> str:
+    b = (raw or "").replace("\r\n", "\n").strip()
+    if len(b) < 2:
+        raise bad("공지 본문을 2자 이상 적어 주세요.")
+    if len(b) > 4000:
+        raise bad("공지 본문은 4000자 이하로 적어 주세요.")
+    return b
+
+
+def _clean_notice_target(raw: str) -> str:
+    t = (raw or "").strip().lower()
+    if t not in NOTICE_TARGETS:
+        raise bad("공지 대상은 seller(판매자 전용) 또는 all(전체 공개) 중 하나여야 합니다.")
+    return t
+
+
+def _notice_or_404(conn: sqlite3.Connection, notice_id: int) -> sqlite3.Row:
+    row = conn.execute("select * from notices where id=?", (notice_id,)).fetchone()
+    if not row:
+        raise bad("공지를 찾을 수 없습니다.", 404)
+    return row
+
+
+# ────────────────────────────────────────────────────────────
 # 관리자
 # ────────────────────────────────────────────────────────────
 def require_admin(request: FastAPIRequest, x_admin_pin: Optional[str] = Header(default=None)) -> None:
@@ -1186,3 +1314,93 @@ def admin_resolve_report(
         if cur.rowcount == 0:
             raise bad("신고를 찾을 수 없습니다.", 404)
     return {"ok": True}
+
+
+# ────────────────────────────────────────────────────────────
+# 관리자 · 공지 관리
+# ────────────────────────────────────────────────────────────
+@app.get("/api/admin/notices")
+def admin_notices(
+    request: FastAPIRequest,
+    x_admin_pin: Optional[str] = Header(default=None),
+) -> Dict[str, Any]:
+    require_admin(request, x_admin_pin)
+    with db() as conn:
+        rows = conn.execute("select * from notices order by id desc").fetchall()
+    items = [notice_row(r) for r in rows]
+    return {
+        "ok": True,
+        "items": items,
+        "total": len(items),
+        "active": sum(1 for n in items if n["active"]),
+        "targets": [
+            {"id": t, "label": NOTICE_TARGET_LABELS[t]} for t in NOTICE_TARGETS
+        ],
+    }
+
+
+@app.post("/api/admin/notices")
+def admin_create_notice(
+    body: NoticeIn,
+    request: FastAPIRequest,
+    x_admin_pin: Optional[str] = Header(default=None),
+) -> Dict[str, Any]:
+    require_admin(request, x_admin_pin)
+    title = _clean_notice_title(body.title)
+    text = _clean_notice_body(body.body)
+    target = _clean_notice_target(body.target)
+    ts = iso(now_utc())
+    with db() as conn:
+        cur = conn.execute(
+            "insert into notices(title,body,target,active,created_at,updated_at)"
+            " values(?,?,?,?,?,?)",
+            (title, text, target, 1 if body.active else 0, ts, ts),
+        )
+        row = conn.execute("select * from notices where id=?", (cur.lastrowid,)).fetchone()
+    return {"ok": True, "notice": notice_row(row), "message": "공지를 등록했습니다."}
+
+
+@app.patch("/api/admin/notices/{notice_id}")
+def admin_update_notice(
+    notice_id: int,
+    body: NoticePatchIn,
+    request: FastAPIRequest,
+    x_admin_pin: Optional[str] = Header(default=None),
+) -> Dict[str, Any]:
+    require_admin(request, x_admin_pin)
+    fields: List[str] = []
+    values: List[Any] = []
+    if body.title is not None:
+        fields.append("title = ?")
+        values.append(_clean_notice_title(body.title))
+    if body.body is not None:
+        fields.append("body = ?")
+        values.append(_clean_notice_body(body.body))
+    if body.target is not None:
+        fields.append("target = ?")
+        values.append(_clean_notice_target(body.target))
+    if body.active is not None:
+        fields.append("active = ?")
+        values.append(1 if body.active else 0)
+    with db() as conn:
+        _notice_or_404(conn, notice_id)
+        if fields:
+            fields.append("updated_at = ?")
+            values.append(iso(now_utc()))
+            values.append(notice_id)
+            conn.execute(f"update notices set {', '.join(fields)} where id=?", values)
+        row = conn.execute("select * from notices where id=?", (notice_id,)).fetchone()
+    return {"ok": True, "notice": notice_row(row), "message": "공지를 수정했습니다."}
+
+
+@app.delete("/api/admin/notices/{notice_id}")
+def admin_delete_notice(
+    notice_id: int,
+    request: FastAPIRequest,
+    x_admin_pin: Optional[str] = Header(default=None),
+) -> Dict[str, Any]:
+    require_admin(request, x_admin_pin)
+    with db() as conn:
+        _notice_or_404(conn, notice_id)
+        conn.execute("delete from notices where id=?", (notice_id,))
+    return {"ok": True, "message": f"공지 #{notice_id} 를 삭제했습니다."}

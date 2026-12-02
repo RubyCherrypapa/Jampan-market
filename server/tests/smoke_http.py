@@ -59,6 +59,10 @@ def main() -> int:
     status, stats = get("/api/stats")
     check("GET /api/stats", status == 200 and "stalls" in stats)
 
+    status, notices = get("/api/notices")
+    check("GET /api/notices", status == 200 and "items" in notices and "version" in notices)
+    print(f"    노출 중인 공지 {len(notices.get('items', []))}건 (비회원 기준: 전체 공지만)")
+
     print()
     if FAILED:
         print(f"실패 {len(FAILED)}건 / 확인 {CHECKS}건: {', '.join(FAILED)}")

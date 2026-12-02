@@ -17,7 +17,7 @@
 <link rel="icon" href="icons/icon-192.png" sizes="192x192" type="image/png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" sizes="180x180">
 <link rel="manifest" href="manifest.json">
-<link rel="stylesheet" href="assets/style.css?v=1.0.2">
+<link rel="stylesheet" href="assets/style.css?v=1.0.3">
 </head>
 <body>
 
@@ -31,6 +31,7 @@
       </span>
     </a>
     <div class="top-actions">
+      <button class="btn btn-ghost btn-sm" id="noticeOpenBtn" hidden>📢 공지</button>
       <button class="btn btn-ghost btn-sm" id="myStallsBtn" hidden>내 좌판</button>
       <button class="btn btn-primary btn-sm" id="newStallBtn" hidden>＋ 좌판 올리기</button>
       <button class="btn btn-ghost btn-sm" id="loginBtn">가입 / 인증</button>
@@ -74,6 +75,16 @@
       </div>
       <div class="torch torch-r"></div>
     </div>
+  </section>
+
+  <section class="announce" id="announceBar" aria-label="공지" hidden>
+    <button class="announce-main" id="announceOpen" type="button">
+      <span class="announce-tag" id="announceTag">📢 공지</span>
+      <span class="announce-title" id="announceTitle"></span>
+      <span class="announce-more" id="announceMore" hidden></span>
+      <span class="announce-go" aria-hidden="true">›</span>
+    </button>
+    <button class="announce-hide" id="announceHide" type="button" title="오늘 하루는 이 공지를 띄우지 않습니다">오늘 다시 보지 않기</button>
   </section>
 
   <div class="banner" id="noticeBanner" hidden>
@@ -148,8 +159,8 @@
 
 <div class="toast-wrap" id="toastWrap" aria-live="polite"></div>
 
-<script src="assets/config.js?v=1.0.2"></script>
-<script src="assets/app.js?v=1.0.2"></script>
+<script src="assets/config.js?v=1.0.3"></script>
+<script src="assets/app.js?v=1.0.3"></script>
 <script>
 /* 홈화면 앱(PWA) — 서비스워커 등록. https(또는 localhost)에서만 동작합니다. */
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {

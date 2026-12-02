@@ -13,6 +13,7 @@
 
   const LS_TOKEN = 'jampan.token';
   const LS_API = 'jampan.apiBase';
+  const LS_NOTICE_SNOOZE = 'jampan.noticeSnooze';
 
   function resolveApiBase() {
     const fromQuery = params.get('api');
@@ -39,7 +40,11 @@
     offline: false,
     loading: false,
     adminPin: '',
+    adminTab: 'reports',
     reportReason: 'scam',
+    notices: [],
+    noticeVersion: '',
+    noticeEditingId: null,
   };
 
   // ── 작은 도우미 ──────────────────────────────
@@ -389,7 +394,113 @@
   }
   function hideNotice() { $('#noticeBanner').hidden = true; }
 
-  // ── 로그인 상태 ──────────────────────────────
+  // ── 공지 ─────────────────────────────────
+  function nl2br(text) {
+    return String(text == null ? '' : text).replace(/\n/g, '<br>');
+  }
+
+  // “오늘 다시 보지 않기” — 날짜(YYYY-MM-DD)와 그날 본 공지 버전을 같이 저장합니다.
+  // 날짜가 바뀌거나(내일) 공지가 새로 생기거나 수정되어 버전이 달라지면 다시 보입니다.
+  function todayKey() {
+    const d = new Date();
+    const p = (n) => (n < 10 ? '0' : '') + n;
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+
+  function noticeSnooze() {
+    try {
+      const raw = localStorage.getItem(LS_NOTICE_SNOOZE);
+      const v = raw ? JSON.parse(raw) : null;
+      return v && typeof v === 'object' ? v : null;
+    } catch (e) { return null; }
+  }
+
+  function noticeSnoozedToday() {
+    const s = noticeSnooze();
+    return !!(s && s.version && s.date === todayKey() && s.version === state.noticeVersion);
+  }
+
+  function snoozeNoticesToday() {
+    try {
+      localStorage.setItem(LS_NOTICE_SNOOZE, JSON.stringify({
+        date: todayKey(),
+        version: state.noticeVersion,
+      }));
+    } catch (e) { /* 사생활 보호 모드 등 저장 불가 — 배너만 닫힘 */ }
+  }
+
+  function announceTag(first) {
+    const isBiz = !!(state.user && state.user.kind === 'business');
+    return first.target === 'seller' && isBiz ? '[사장님 공지]' : '[공지]';
+  }
+
+  async function loadNotices() {
+    try {
+      const data = await api('/api/notices', {});
+      state.notices = data.items || [];
+      state.noticeVersion = data.version || '';
+    } catch (e) {
+      state.notices = [];
+      state.noticeVersion = '';
+    }
+    renderAnnounce();
+  }
+
+  function renderAnnounce() {
+    const list = state.notices || [];
+    const bar = $('#announceBar');
+    const topBtn = $('#noticeOpenBtn');
+    if (!list || !list.length) {
+      if (bar) bar.hidden = true;
+      if (topBtn) topBtn.hidden = true;
+      return;
+    }
+    const first = list[0];
+    $('#announceTag').textContent = '📢 ' + announceTag(first);
+    $('#announceTitle').textContent = first.title;
+    const more = $('#announceMore');
+    more.textContent = list.length > 1 ? '외 ' + (list.length - 1) + '건' : '';
+    more.hidden = list.length < 2;
+    if (topBtn) topBtn.hidden = false;
+    if (bar) bar.hidden = noticeSnoozedToday();
+  }
+
+  function openNotices() {
+    const list = state.notices || [];
+    if (!list.length) {
+      toast('지금은 공지가 없습니다.', 'info');
+      return;
+    }
+    const body =
+      '<div class="notice-list">' +
+        list.map((n) => (
+          '<article class="notice-item">' +
+            '<div class="notice-item-head">' +
+              '<span class="notice-tag-inline' + (n.target === 'seller' ? ' is-seller' : '') + '">' +
+                (n.target === 'seller' ? '사장님 공지' : '전체 공지') + '</span>' +
+              '<span class="small muted">' + esc(fmtWhen(n.updated_at || n.created_at)) + '</span>' +
+            '</div>' +
+            '<h4>' + esc(n.title) + '</h4>' +
+            '<div class="notice-body">' + nl2br(esc(n.body)) + '</div>' +
+          '</article>'
+        )).join('') +
+      '</div>' +
+      '<div class="notice-foot">' +
+        '<button class="btn btn-ghost btn-block" id="noticeSnoozeBtn" type="button">오늘 다시 보지 않기</button>' +
+        '<button class="btn btn-primary btn-block" type="button" data-close="1">확인</button>' +
+      '</div>';
+
+    openModal('📢 공지', body, (root) => {
+      root.querySelector('#noticeSnoozeBtn').onclick = () => {
+        snoozeNoticesToday();
+        closeModal();
+        renderAnnounce();
+        toast('오늘 하루는 공지를 띄우지 않습니다. 상단 공지 버튼으로 다시 볼 수 있습니다.', 'info');
+      };
+    });
+  }
+
+  // ── 로그인 상태 ─────────────────────────────────────────────────────────
   function renderAuthArea() {
     const u = state.user;
     const isBiz = !!(u && u.kind === 'business');
@@ -616,6 +727,7 @@
             localStorage.setItem(LS_TOKEN, data.token);
             closeModal();
             renderAuthArea();
+            await loadNotices();
             toast(mode === 'register' ? '가입 완료! 좌판을 열어 보세요.' : '로그인했습니다.', 'ok');
             if (state.user.kind === 'business') {
               await loadMine();
@@ -814,10 +926,30 @@
   }
 
   // ── 관리자 ──────────────────────────────────
+  function adminTabs(active) {
+    return (
+      '<div class="admin-tabs">' +
+        '<button class="atab' + (active === 'reports' ? ' is-on' : '') + '" data-atab="reports" type="button">🚨 신고</button>' +
+        '<button class="atab' + (active === 'notices' ? ' is-on' : '') + '" data-atab="notices" type="button">📢 공지 관리</button>' +
+        '<button class="btn btn-ghost btn-sm" id="adminOut" type="button">관리자 나가기</button>' +
+      '</div>'
+    );
+  }
+
+  function bindAdminTabs(root) {
+    root.querySelectorAll('[data-atab]').forEach((b) => {
+      b.onclick = () => renderAdmin(b.dataset.atab);
+    });
+    const out = root.querySelector('#adminOut');
+    if (out) {
+      out.onclick = () => { state.adminPin = ''; closeModal(); toast('관리자 모드에서 나왔습니다.', 'info'); };
+    }
+  }
+
   function openAdmin() {
     if (state.adminPin) return renderAdmin();
     openModal('관리자 모드', (
-      '<div class="form-msg info">서버에 설정된 <b>ADMIN_PIN</b> 을 입력해 주세요. 신고 목록 확인과 좌판 삭제·복구를 할 수 있습니다.</div>' +
+      '<div class="form-msg info">서버에 설정된 <b>ADMIN_PIN</b> 을 입력해 주세요. 신고 목록 확인·좌판 삭제·복구와 공지 등록을 할 수 있습니다.</div>' +
       '<div class="field"><label for="pin">관리자 PIN</label>' +
       '<input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="••••"></div>' +
       '<div id="adminMsg"></div>' +
@@ -830,7 +962,9 @@
         try {
           await api('/api/admin/login', { method: 'POST', adminPin: pin });
           state.adminPin = pin;
-          renderAdmin();
+          state.adminTab = 'reports';
+          state.noticeEditingId = null;
+          renderAdmin('reports');
         } catch (e) {
           msg.innerHTML = '<div class="form-msg err">' + esc(e.message) + '</div>';
         }
@@ -840,16 +974,20 @@
     });
   }
 
-  async function renderAdmin() {
+  async function renderAdmin(tab) {
+    if (tab) state.adminTab = tab;
+    if (state.adminTab === 'notices') return renderAdminNotices();
+    state.adminTab = 'reports';
+    return renderAdminReports();
+  }
+
+  async function renderAdminReports() {
     openModal('관리자 모드', '<p class="muted small">신고 목록을 불러오는 중…</p>');
     try {
       const data = await api('/api/admin/reports?status=open', { adminPin: state.adminPin });
       const items = data.items || [];
-      const head =
-        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:8px;flex-wrap:wrap">' +
-          '<span class="small muted">미처리 신고 <b style="color:var(--amber)">' + items.length + '</b>건</span>' +
-          '<button class="btn btn-ghost btn-sm" id="adminOut">관리자 나가기</button>' +
-        '</div>';
+      const head = adminTabs('reports') +
+        '<p class="small muted" style="margin:0 0 12px">미처리 신고 <b style="color:var(--amber)">' + items.length + '</b>건</p>';
       const list = items.length ? items.map((r) => (
         '<div class="admin-report">' +
           '<div class="top">' +
@@ -869,7 +1007,7 @@
       )).join('') : '<p class="muted small">미처리 신고가 없습니다. 깨끗하네요.</p>';
 
       openModal('관리자 모드', head + list, (root) => {
-        root.querySelector('#adminOut').onclick = () => { state.adminPin = ''; closeModal(); toast('관리자 모드에서 나왔습니다.', 'info'); };
+        bindAdminTabs(root);
         root.querySelectorAll('[data-adm-del]').forEach((b) => {
           b.onclick = async () => {
             if (!confirm('좌판 #' + b.dataset.admDel + ' 을(를) 삭제할까요?')) return;
@@ -903,6 +1041,158 @@
       });
     } catch (e) {
       openModal('관리자 모드', '<div class="form-msg err">' + esc(e.message) + '</div>');
+    }
+  }
+
+  async function renderAdminNotices() {
+    openModal('관리자 모드', '<p class="muted small">공지를 불러오는 중…</p>');
+    try {
+      const data = await api('/api/admin/notices', { adminPin: state.adminPin });
+      const items = data.items || [];
+      const editing = state.noticeEditingId
+        ? items.find((n) => n.id === state.noticeEditingId)
+        : null;
+      if (state.noticeEditingId && !editing) state.noticeEditingId = null;
+      const d = editing || { title: '', body: '', target: 'seller', active: true };
+
+      const head = adminTabs('notices') +
+        '<p class="small muted" style="margin:0 0 12px">공지 <b>' + items.length + '</b>건 · 노출 중 ' +
+          '<b style="color:var(--green)">' + (data.active || 0) + '</b>건</p>';
+
+      const form =
+        '<div class="admin-notice-form">' +
+          '<div class="field"><label for="nTitle">제목 <span class="counter"><span id="nTitleLen">0</span>/80</span></label>' +
+          '<input id="nTitle" maxlength="80" placeholder="예) 12월 좌판장터 이벤트 안내" value="' + esc(d.title) + '"></div>' +
+          '<div class="field"><label for="nBody">본문 <span class="counter"><span id="nBodyLen">0</span>/4000</span></label>' +
+          '<textarea id="nBody" maxlength="4000" placeholder="사장님께 전할 내용을 적어 주세요. 여러 줄도 됩니다.">' + esc(d.body) + '</textarea></div>' +
+          '<div class="field"><label for="nTarget">대상</label>' +
+          '<select id="nTarget">' +
+            '<option value="seller"' + (d.target === 'seller' ? ' selected' : '') + '>🔒 판매자 전용 (사업자 회원에게만)</option>' +
+            '<option value="all"' + (d.target === 'all' ? ' selected' : '') + '>🌐 전체 공개 (비회원·개인 포함 모두)</option>' +
+          '</select>' +
+          '<div class="hint">판매자 전용 공지는 사업자 회원에게만 보이고, 손님·개인 회원에게는 절대 내려가지 않습니다.</div></div>' +
+          '<label class="check"><input type="checkbox" id="nActive"' + (d.active ? ' checked' : '') + '> 바로 노출</label>' +
+          '<div id="nMsg"></div>' +
+          '<div style="display:flex;gap:8px;margin-top:11px">' +
+            (editing ? '<button class="btn btn-ghost btn-block" id="nCancel" type="button">수정 취소</button>' : '') +
+            '<button class="btn btn-primary btn-block" id="nSubmit" type="button">' + (editing ? '공지 수정 저장' : '공지 등록') + '</button>' +
+          '</div>' +
+        '</div>';
+
+      const list = items.length ? items.map((n) => (
+        '<div class="admin-notice' + (n.active ? '' : ' is-off') + '">' +
+          '<div class="top">' +
+            '<span class="n-target ' + (n.target === 'seller' ? 'seller' : 'all') + '">' + esc(n.target_label) + '</span>' +
+            '<span class="small muted">#' + n.id + ' · ' + esc(fmtWhen(n.updated_at || n.created_at)) +
+              (n.active ? '' : ' · 숨김') + '</span>' +
+          '</div>' +
+          '<div class="n-title">' + esc(n.title) + '</div>' +
+          '<div class="n-body">' + nl2br(esc(n.body)) + '</div>' +
+          '<div class="acts">' +
+            '<button class="btn btn-ghost btn-sm" data-n-toggle="' + n.id + '" type="button">' + (n.active ? '숨김' : '노출') + '</button>' +
+            '<button class="btn btn-ghost btn-sm" data-n-edit="' + n.id + '" type="button">수정</button>' +
+            '<button class="btn btn-danger btn-sm" data-n-del="' + n.id + '" type="button">삭제</button>' +
+          '</div>' +
+        '</div>'
+      )).join('') : '<p class="muted small">아직 등록한 공지가 없습니다. 위에서 첫 공지를 만들어 보세요.</p>';
+
+      openModal('관리자 모드', head + form + '<p class="section-mini">등록된 공지</p>' + list, (root) => {
+        bindAdminTabs(root);
+        const titleEl = root.querySelector('#nTitle');
+        const bodyEl = root.querySelector('#nBody');
+        const titleLen = root.querySelector('#nTitleLen');
+        const lenEl = root.querySelector('#nBodyLen');
+        const msg = root.querySelector('#nMsg');
+        const btn = root.querySelector('#nSubmit');
+        const syncLen = () => {
+          titleLen.textContent = titleEl.value.length;
+          lenEl.textContent = bodyEl.value.length;
+        };
+        syncLen();
+        titleEl.addEventListener('input', syncLen);
+        bodyEl.addEventListener('input', syncLen);
+
+        if (root.querySelector('#nCancel')) {
+          root.querySelector('#nCancel').onclick = () => {
+            state.noticeEditingId = null;
+            renderAdminNotices();
+          };
+        }
+
+        btn.onclick = async () => {
+          const title = titleEl.value.trim();
+          const text = bodyEl.value.trim();
+          if (title.length < 2) {
+            msg.innerHTML = '<div class="form-msg err">공지 제목을 2자 이상 적어 주세요.</div>';
+            return;
+          }
+          if (text.length < 2) {
+            msg.innerHTML = '<div class="form-msg err">공지 본문을 2자 이상 적어 주세요.</div>';
+            return;
+          }
+          const payload = {
+            title: title,
+            body: text,
+            target: root.querySelector('#nTarget').value,
+            active: root.querySelector('#nActive').checked,
+          };
+          btn.disabled = true;
+          btn.textContent = editing ? '저장 중…' : '등록 중…';
+          try {
+            if (editing) {
+              await api('/api/admin/notices/' + editing.id, { method: 'PATCH', adminPin: state.adminPin, body: payload });
+              state.noticeEditingId = null;
+              toast('공지를 수정했습니다.', 'ok');
+            } else {
+              await api('/api/admin/notices', { method: 'POST', adminPin: state.adminPin, body: payload });
+              toast(payload.active ? '공지를 등록했습니다.' : '공지를 숨김 상태로 저장했습니다.', 'ok');
+            }
+            await loadNotices();
+            await renderAdminNotices();
+          } catch (e) {
+            msg.innerHTML = '<div class="form-msg err">' + esc(e.message) + '</div>';
+            btn.disabled = false;
+            btn.textContent = editing ? '공지 수정 저장' : '공지 등록';
+          }
+        };
+
+        root.querySelectorAll('[data-n-toggle]').forEach((b) => {
+          b.onclick = async () => {
+            const n = items.find((x) => String(x.id) === b.dataset.nToggle);
+            if (!n) return;
+            try {
+              await api('/api/admin/notices/' + n.id, { method: 'PATCH', adminPin: state.adminPin, body: { active: !n.active } });
+              toast(n.active ? '공지를 숨겼습니다.' : '공지를 노출했습니다.', 'ok');
+              await loadNotices();
+              await renderAdminNotices();
+            } catch (e) { toast(e.message, 'err'); }
+          };
+        });
+
+        root.querySelectorAll('[data-n-edit]').forEach((b) => {
+          b.onclick = () => {
+            state.noticeEditingId = Number(b.dataset.nEdit);
+            renderAdminNotices();
+          };
+        });
+
+        root.querySelectorAll('[data-n-del]').forEach((b) => {
+          b.onclick = async () => {
+            const n = items.find((x) => String(x.id) === b.dataset.nDel);
+            if (!n) return;
+            if (!confirm('공지 “' + n.title + '” 을(를) 삭제할까요? 되돌릴 수 없습니다.')) return;
+            try {
+              await api('/api/admin/notices/' + n.id, { method: 'DELETE', adminPin: state.adminPin });
+              if (state.noticeEditingId === n.id) state.noticeEditingId = null;
+              toast('공지를 삭제했습니다.', 'ok');
+              await loadNotices();
+              await renderAdminNotices();
+            } catch (e) { toast(e.message, 'err'); }
+          };
+        });
+      });
+    } catch (e) {
+      openModal('관리자 모드', adminTabs('notices') + '<div class="form-msg err">' + esc(e.message) + '</div>', bindAdminTabs);
     }
   }
 
@@ -946,6 +1236,13 @@
     $('#adminOpenBtn').onclick = openAdmin;
     $('#safeLinkBtn').onclick = openSafeLinks;
     $('#noticeClose').onclick = hideNotice;
+    $('#announceOpen').onclick = openNotices;
+    $('#noticeOpenBtn').onclick = openNotices;
+    $('#announceHide').onclick = () => {
+      snoozeNoticesToday();
+      renderAnnounce();
+      toast('오늘 하루는 공지를 띄우지 않습니다. 상단 공지 버튼으로 다시 볼 수 있습니다.', 'info');
+    };
 
     $('#logoutBtn').onclick = async () => {
       try { await api('/api/auth/logout', { method: 'POST' }); } catch (e) {}
@@ -955,6 +1252,7 @@
       $('#myArea').hidden = true;
       toast('로그아웃했습니다.', 'info');
       loadStalls();
+      loadNotices();
     };
 
     let searchTimer = null;
@@ -990,7 +1288,7 @@
     await loadMeta();
     await loadMe();
     renderAuthArea();
-    await Promise.all([loadStalls(), loadStats()]);
+    await Promise.all([loadStalls(), loadStats(), loadNotices()]);
     if (state.user && state.user.kind === 'business') await loadMine();
   }
 

@@ -69,6 +69,19 @@ curl -fsSL https://raw.githubusercontent.com/RubyCherrypapa/jampan-market/main/s
 - 카드의 `상점 입장 →` 은 `target="_blank" rel="noopener noreferrer"` 로 실제 스토어를 엽니다.
 - 클릭 수·등록 시각·플랫폼(스마트스토어/쿠팡/…) 표시.
 
+### 공지 (판매자 전용 / 전체 공개)
+- 관리자 모드(`PIN` 입력) → **📢 공지 관리** 탭에서 제목·본문·대상(`판매자 전용`/`전체 공개`)을 정해 등록합니다.
+  목록에서 **숨김↔노출** 토글, **수정**, **삭제**가 됩니다.
+- 장터 상단(검색·좌판 목록 위)에 노출 중인 공지가 있으면 `📢 [사장님 공지]` / `📢 [공지]` + 제목 배너가 뜨고,
+  누르면 전체 본문 모달이 열립니다. 여러 건이면 `외 N건`으로 표시되고 모달에 모두 보입니다.
+- **권한**: `판매자 전용` 공지는 사업자 회원에게만 내려갑니다. 비회원·개인 회원 요청에는 `전체 공개` 공지만 응답하며,
+  서버가 응답에 `Cache-Control: no-store` 를 붙여 공용 캐시로 새어 나가지 않게 합니다.
+- **오늘 다시 보지 않기**: 배너와 본문 모달의 버튼을 누르면 `localStorage`(`jampan.noticeSnooze`)에
+  오늘 날짜(`YYYY-MM-DD`)와 그날 본 공지 버전을 저장해, 그날은 배너를 띄우지 않습니다.
+  날짜가 바뀌거나 공지가 새로 등록·수정되어 버전(내용 해시)이 달라지면 다시 표시됩니다.
+  배너를 닫아도 상단 `📢 공지` 버튼으로 언제든 다시 볼 수 있습니다.
+- 로그인/로그아웃하면 공지를 다시 불러옵니다(보이는 공지 범위가 달라지므로).
+
 ### 스팸·사기 방지 (처음부터 포함)
 1. **허용 도메인 화이트리스트**
    스마트스토어·브랜드스토어·네이버쇼핑·쿠팡·11번가·G마켓·옥션·SSG·롯데온·인터파크·
@@ -108,12 +121,17 @@ curl -fsSL https://raw.githubusercontent.com/RubyCherrypapa/jampan-market/main/s
 | POST | `/api/stalls/{id}/click` | 입장 클릭 집계 |
 | POST | `/api/stalls/{id}/report` | 신고 |
 | GET | `/api/me/stalls` | 내 좌판 |
+| GET | `/api/notices` | 활성 공지 (사업자면 판매자 전용 + 전체, 그 외는 전체만) |
 | POST | `/api/admin/login` | 관리자 PIN 확인 (`X-Admin-Pin`) |
 | GET | `/api/admin/reports` | 신고 목록 |
 | GET | `/api/admin/stalls` | 전체/숨김 좌판 목록 |
 | DELETE | `/api/admin/stalls/{id}` | 관리자 강제 삭제 |
 | POST | `/api/admin/stalls/{id}/restore` | 숨김 해제 |
 | POST | `/api/admin/reports/{id}/resolve` | 신고 처리 |
+| GET | `/api/admin/notices` | 공지 전체 목록 (활성/비활성 포함) |
+| POST | `/api/admin/notices` | 공지 등록 (`title`, `body`, `target`, `active`) |
+| PATCH | `/api/admin/notices/{id}` | 공지 수정 (부분 수정) |
+| DELETE | `/api/admin/notices/{id}` | 공지 삭제 |
 
 API 문서(FastAPI Swagger): `https://<도메인>/market-api/api/docs`
 
@@ -128,7 +146,7 @@ JAMPAN_DB=./dev.db ADMIN_PIN=0514 python preview.py
 # → http://127.0.0.1:8099
 
 # 테스트
-cd server && python -m pytest tests -q     # 52개
+cd server && python -m pytest tests -q     # 59개
 ```
 
 화면만 따로 띄울 때는 `python3 -m http.server 8080` 후
@@ -139,6 +157,11 @@ cd server && python -m pytest tests -q     # 52개
 
 - 데이터: `/opt/jampan-api/data/jampan.db` (SQLite WAL). 백업은 이 파일만 복사하면 됩니다.
 - 설정: `/opt/jampan-api/.env` → 수정 후 `sudo systemctl restart jampan-api`
+- **코드만 갱신**(재설치 없이): 서버에서 아래 한 줄을 실행하면 `server.py` 를 새로 받고 재시작합니다.
+  DB 테이블(`notices` 등)은 재시작할 때 자동으로 만들어집니다(기존 데이터는 그대로).
+  ```bash
+  sudo curl -fsSL https://raw.githubusercontent.com/RubyCherrypapa/Jampan-market/main/server/server.py -o /opt/jampan-api/server.py && sudo systemctl restart jampan-api && sleep 1 && curl -fsS https://129-203-181-176.sslip.io/market-api/health
+  ```
 - 관리자 PIN 변경: `.env` 의 `ADMIN_PIN` 수정 후 재시작. 비워 두면 관리자 기능이 꺼집니다.
 - 국세청 검증 켜기: 공공데이터포털에서 *국세청_사업자등록 상태조회* 활용신청 → `NTS_API_KEY` 에 인증키.
 - 허용 도메인 추가/변경: `.env` 의 `ALLOWED_DOMAINS` (쉼표 구분). 지정하지 않으면 내장 목록 사용.

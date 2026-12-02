@@ -3,7 +3,7 @@
     cd server
     python tests/run_tests.py
 
-pytest 가 설치돼 있으면 전체 테스트(52개)를 그대로 돌리고,
+pytest 가 설치돼 있으면 전체 테스트(59개)를 그대로 돌리고,
 없으면 내장 점검(가입 → 좌판 등록 → 필터 → 신고 → 관리자)을 실행합니다.
 """
 from __future__ import annotations
