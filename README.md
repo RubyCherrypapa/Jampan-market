@@ -4,7 +4,7 @@
 사업자가 카테고리를 고르고 스토어 링크를 한 줄 홍보 문구와 함께 올리면,
 손님은 좌판을 눌러 **바로 그 스토어로 입장**합니다. 결제·배송은 각 스토어에서 일어납니다.
 
-- **화면 (GitHub Pages, 무료)**: <https://rubycherrypapa.github.io/jampan-market/>
+- **화면 (GitHub Pages, 무료)**: <https://rubycherrypapa.github.io/Jampan-market/>
 - **API (오라클 서버, 무료)**: `https://129-203-181-176.sslip.io/market-api`
 
 ## 한 줄 설치 (오라클 서버)
@@ -18,6 +18,10 @@ curl -fsSL https://raw.githubusercontent.com/RubyCherrypapa/jampan-market/main/s
 > curl -fsSL https://raw.githubusercontent.com/RubyCherrypapa/rcj-dashboard/main/jampan-market/server/install.sh | sudo bash
 > ```
 > (install.sh 는 두 주소를 차례로 시도하므로 어느 쪽으로 실행해도 됩니다)
+>
+> **Pages 주소는 저장소 이름을 그대로 따릅니다.** 현재 저장소 이름이 `Jampan-market` 이라 주소가
+> `/Jampan-market/` 입니다. 소문자 `/jampan-market/` 로 쓰려면 Settings → Repository name 을
+> `jampan-market` 으로 바꾸면 됩니다(기존 URL 은 자동 리디렉트).
 
 설치 스크립트가 하는 일
 

@@ -262,7 +262,7 @@ fi
 printf '\n%s━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━%s\n' "$C_B" "$C_0"
 printf '%s좌판장터 서버 설치 완료!%s\n' "$C_B" "$C_0"
 printf '  · API 주소      : %shttps://%s/market-api%s\n' "$C_B" "$DOMAIN" "$C_0"
-printf '  · 사이트(화면)  : %shttps://rubycherrypapa.github.io/jampan-market/%s\n' "$C_B" "$C_0"
+printf '  · 사이트(화면)  : %shttps://rubycherrypapa.github.io/Jampan-market/%s\n' "$C_B" "$C_0"
 printf '  · 관리자 PIN    : %s%s%s  (footer 의 "관리자" 버튼에서 사용)\n' "$C_B" "$ADMIN_PIN_IN" "$C_0"
 printf '  · 서비스 상태   : sudo systemctl status %s\n' "$APP_NAME"
 printf '  · 로그          : sudo journalctl -u %s -f\n' "$APP_NAME"
@@ -270,7 +270,7 @@ printf '  · 데이터(회원·좌판): %s/data/jampan.db\n' "$APP_DIR"
 printf '  · PIN/키 변경   : sudo nano %s  →  sudo systemctl restart %s\n' "$EXISTING_ENV" "$APP_NAME"
 printf '%s━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━%s\n\n' "$C_B" "$C_0"
 printf '다음 할 일\n'
-printf '  1) https://rubycherrypapa.github.io/jampan-market/ 를 폰에서 열어 확인\n'
+printf '  1) https://rubycherrypapa.github.io/Jampan-market/ 를 폰에서 열어 확인\n'
 printf '  2) 사업자로 가입 → 좌판 올리기 (스마트스토어 링크)\n'
 printf '  3) 국세청 자동 검증을 켜려면 공공데이터포털에서 "국세청_사업자등록 상태조회" 활용신청 후\n'
 printf '     위 .env 의 NTS_API_KEY 에 인증키를 넣고 재시작\n'
