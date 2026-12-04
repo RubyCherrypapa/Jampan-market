@@ -3,7 +3,8 @@
    · 비회원: 카테고리별 좌판 조회 · 검색 · 상점 입장(새 탭) · 신고
    · 사업자: 좌판 등록·수정·삭제 + 카테고리 자동 분류
    · 개인: 휴대폰 가입 후 좌판 둘러보기
-   · 관리자: PIN 으로 신고 목록 확인 · 좌판 삭제/복구 · 공지 관리 · 방문통계
+   · 관리자: PIN 으로 신고 목록 확인 · 좌판 삭제/복구 · 공지 관리 · 방문통계 · 입점 사업자 목록·개별 쪽지
+   · 사업자: 내게 온 쪽지 확인(미읽음 자동 팝업)
 */
 (function () {
   'use strict';
@@ -1171,7 +1172,7 @@
   function openAdmin() {
     if (state.adminPin) return renderAdmin();
     openModal('관리자 모드', (
-      '<div class="form-msg info">서버에 설정된 <b>ADMIN_PIN</b> 을 입력해 주세요. 신고 목록 확인·좌판 삭제·복구, 공지 등록, 방문통계 확인을 할 수 있습니다.</div>' +
+      '<div class="form-msg info">서버에 설정된 <b>ADMIN_PIN</b> 을 입력해 주세요. 신고 목록 확인·좌판 삭제·복구, 공지 등록, 방문통계 확인, <b>입점 사업자 목록·개별 쪽지</b> 발송을 할 수 있습니다.</div>' +
       '<div class="field"><label for="pin">관리자 PIN</label>' +
       '<input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="••••"></div>' +
       '<div id="adminMsg"></div>' +
