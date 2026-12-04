@@ -67,14 +67,74 @@
     catch (e) { return ''; }
   }
 
-  function allowedDomains() {
-    return (state.meta && state.meta.allowed_domains) || [];
+  // ── 스토어 링크 정책 (서버와 같은 규칙의 축약판 — 최종 판단은 서버가 합니다) ──
+  // 화이트리스트 없음: http/https 공개 도메인이면 주요 몰·카페24·아임웹·개인 자사몰 모두 통과.
+  const URL_HINT = '스마트스토어·쿠팡 같은 주요 몰은 물론, 카페24·아임웹·개인 자사몰 주소도 등록할 수 있습니다.';
+  const BLOCKED_HOST_SUFFIXES = ['localhost', 'local', 'localdomain', 'internal', 'lan', 'home.arpa', 'test', 'invalid', 'example'];
+  const SHORTENER_DOMAINS = [
+    'bit.ly', 'bitly.com', 't.co', 'goo.gl', 'is.gd', 'v.gd', 'ow.ly', 'buff.ly',
+    'tinyurl.com', 'cutt.ly', 'rebrand.ly', 'shorturl.at', 'han.gl', 'buly.kr', 'me2.do', 'url.kr', 'vo.la',
+  ];
+  const IPV4_RE = /^\d{1,3}(\.\d{1,3}){3}$/;
+
+  function blockedDomainList() {
+    const extra = (state.meta && state.meta.blocked_domains) || [];
+    return SHORTENER_DOMAINS.concat(extra.filter((d) => SHORTENER_DOMAINS.indexOf(d) === -1));
   }
 
-  function domainAllowed(u) {
-    const h = hostOf(u);
-    if (!h) return false;
-    return allowedDomains().some((d) => h === d || h.endsWith('.' + d));
+  function hitsSuffix(host, list) {
+    return list.some((d) => host === d || host.endsWith('.' + d));
+  }
+
+  function hostShapeOk(h) {
+    if (!h || h.length > 253) return false;
+    return h.split('.').every((lbl) => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(lbl));
+  }
+
+  // { ok, host, msg } — 서버가 최종 확인합니다.
+  function checkStoreUrl(u) {
+    const raw = String(u || '').trim();
+    if (!raw) return { ok: false, msg: '스토어 링크를 입력해 주세요.' };
+    let s = raw;
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(s)) s = 'https://' + s.replace(/^\/+/, '');
+    let url;
+    try { url = new URL(s); } catch (e) { return { ok: false, msg: '주소 형식이 올바르지 않습니다.' }; }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      return { ok: false, msg: 'http:// 또는 https:// 링크만 등록할 수 있습니다.' };
+    }
+    if (url.username || url.password) return { ok: false, msg: '올바른 스토어 주소가 아닙니다.' };
+    if (url.port) return { ok: false, msg: '포트 번호가 붙은 주소는 등록할 수 없습니다.' };
+    const h = url.hostname.toLowerCase().replace(/\.$/, '');
+    if (!h) return { ok: false, msg: '올바른 스토어 주소가 아닙니다.' };
+    if (h.indexOf(':') !== -1 || IPV4_RE.test(h)) {
+      return { ok: false, msg: 'IP 주소로 된 링크는 등록할 수 없습니다. 도메인 주소를 넣어 주세요.' };
+    }
+    if (hitsSuffix(h, BLOCKED_HOST_SUFFIXES)) return { ok: false, msg: 'localhost·내부망 주소는 등록할 수 없습니다.' };
+    if (h.indexOf('.') === -1) return { ok: false, msg: '도메인 형식이 아닙니다. (예: 내스토어.cafe24.com)' };
+    if (!hostShapeOk(h)) return { ok: false, msg: '도메인 형식이 올바르지 않습니다.' };
+    const tld = h.split('.').pop();
+    if (!/^xn--/.test(tld) && !/^[a-z]{2,24}$/.test(tld)) return { ok: false, msg: '도메인 형식이 올바르지 않습니다.' };
+    if (hitsSuffix(h, blockedDomainList())) return { ok: false, msg: '단축 URL 은 등록할 수 없습니다. 실제 스토어 주소를 넣어 주세요.' };
+    return { ok: true, host: h };
+  }
+
+  // 이름표(platform) 표시용 — 서버 platform_name() 과 같은 순서
+  const PLATFORM_TABLE = [
+    ['smartstore.naver.com', '스마트스토어'], ['brand.naver.com', '브랜드스토어'],
+    ['shopping.naver.com', '네이버쇼핑'], ['naver.me', '네이버 링크'], ['coupang.com', '쿠팡'],
+    ['11st.co.kr', '11번가'], ['gmarket.co.kr', 'G마켓'], ['auction.co.kr', '옥션'], ['ssg.com', 'SSG'],
+    ['lotteon.com', '롯데온'], ['lotte.com', '롯데백화점'], ['hmall.com', '현대H몰'], ['interpark.com', '인터파크'],
+    ['idus.com', '아이디어스'], ['zigzag.kr', '지그재그'], ['ably.com', '에이블리'], ['brandi.co.kr', '브랜디'],
+    ['musinsa.com', '무신사'], ['29cm.co.kr', '29CM'], ['kream.co.kr', 'KREAM'], ['ohou.se', '오늘의집'],
+    ['kurly.com', '마켓컬리'], ['oliveyoung.co.kr', '올리브영'], ['daangn.com', '당근'], ['kakao.com', '카카오쇼핑'],
+    ['cafe24.com', '카페24'], ['imweb.me', '아임웹'],
+  ];
+
+  function platformOfHost(h) {
+    for (const [d, name] of PLATFORM_TABLE) {
+      if (h === d || h.endsWith('.' + d)) return name;
+    }
+    return '자사몰';
   }
 
   function fmtWhen(iso) {
@@ -197,6 +257,11 @@
         allowed_domains: [
           'smartstore.naver.com', 'brand.naver.com', 'coupang.com', 'link.coupang.com',
           '11st.co.kr', 'gmarket.co.kr', 'auction.co.kr', 'ssg.com', 'idus.com', 'kakao.com',
+          'cafe24.com', 'imweb.me',
+        ],
+        blocked_domains: [
+          'bit.ly', 'bitly.com', 't.co', 'goo.gl', 'is.gd', 'v.gd', 'ow.ly', 'buff.ly',
+          'tinyurl.com', 'cutt.ly', 'rebrand.ly', 'shorturl.at', 'han.gl', 'buly.kr', 'me2.do', 'url.kr', 'vo.la',
         ],
         report_reasons: [
           { id: 'scam', label: '사기·먹튀 의심' },
@@ -773,11 +838,11 @@
         '</div>' +
         '<div class="field">' +
           '<label for="sUrl">스토어 링크</label>' +
-          '<input id="sUrl" placeholder="https://smartstore.naver.com/내스토어/products/123" ' +
+          '<input id="sUrl" placeholder="https://내스토어.cafe24.com/product/1 · https://내브랜드.co.kr" ' +
             'value="' + (stall ? esc(stall.url) : '') + '" autocomplete="off">' +
-          '<div class="hint" id="sUrlHint">검증된 주요 쇼핑몰 링크만 등록할 수 있습니다.</div>' +
+          '<div class="hint" id="sUrlHint">' + URL_HINT + '</div>' +
           '<div class="domain-list">' +
-            ['스마트스토어', '쿠팡', '11번가', 'G마켓', '옥션', 'SSG', 'IDUS', '카카오쇼핑'].map((n) => '<span>' + n + '</span>').join('') +
+            ['스마트스토어', '쿠팡', '11번가', 'G마켓', '옥션', 'SSG', 'IDUS', '카카오쇼핑', '카페24', '아임웹', '자사몰'].map((n) => '<span>' + n + '</span>').join('') +
           '</div>' +
         '</div>' +
         '<button class="btn btn-primary btn-block" id="stallSubmit" type="submit">' +
@@ -799,12 +864,13 @@
       url.addEventListener('input', () => {
         catHint.textContent = autoHint();
         const v = url.value.trim();
-        if (!v) { urlHint.textContent = '검증된 주요 쇼핑몰 링크만 등록할 수 있습니다.'; urlHint.style.color = ''; return; }
-        if (domainAllowed(v)) {
-          urlHint.textContent = '✔ 등록 가능한 링크입니다.';
+        if (!v) { urlHint.textContent = URL_HINT; urlHint.style.color = ''; return; }
+        const check = checkStoreUrl(v);
+        if (check.ok) {
+          urlHint.textContent = '✔ 등록 가능한 링크입니다. (' + platformOfHost(check.host) + ')';
           urlHint.style.color = 'var(--green)';
         } else {
-          urlHint.textContent = '✖ ' + (hostOf(v) || '이 주소') + ' 는 등록할 수 없습니다. 아래 쇼핑몰 링크만 허용됩니다.';
+          urlHint.textContent = '✖ ' + (hostOf(v) || '이 주소') + ' — ' + check.msg;
           urlHint.style.color = 'var(--red)';
         }
       });
@@ -821,8 +887,9 @@
         msg.innerHTML = '';
         const v = url.value.trim();
         if (!v) { msg.innerHTML = '<div class="form-msg err">스토어 링크를 입력해 주세요.</div>'; return; }
-        if (!domainAllowed(v)) {
-          msg.innerHTML = '<div class="form-msg err">허용되지 않은 도메인입니다. 스마트스토어·쿠팡·11번가 등 주요 쇼핑몰 링크만 등록할 수 있습니다.</div>';
+        const check = checkStoreUrl(v);
+        if (!check.ok) {
+          msg.innerHTML = '<div class="form-msg err">등록할 수 없는 링크입니다. ' + esc(check.msg) + '</div>';
           return;
         }
         if (shout.value.trim().length < 2) {
@@ -1292,13 +1359,13 @@
   }
 
   function openSafeLinks() {
-    const domains = allowedDomains();
+    const platforms = (state.meta && state.meta.allowed_domains) || [];
     openModal('등록 가능한 링크 안내', (
-      '<p class="small" style="margin-bottom:10px">좌판에는 <b>검증된 주요 쇼핑몰</b> 링크만 등록할 수 있습니다. ' +
-      '스팸·피싱·단축 URL 은 서버에서 자동으로 차단됩니다.</p>' +
-      '<div class="domain-list">' + domains.map((d) => '<span>' + esc(d) + '</span>').join('') + '</div>' +
-      '<p class="muted small" style="margin-top:12px">위 도메인의 서브주소도 허용됩니다. ' +
-      '다른 쇼핑몰을 추가해야 한다면 관리자에게 요청해 주세요.</p>' +
+      '<p class="small" style="margin-bottom:10px">좌판에는 <b>http/https 로 열리는 공개 스토어 링크</b>를 올릴 수 있습니다. ' +
+      '스마트스토어·쿠팡 같은 주요 몰은 물론 <b>카페24·아임웹</b> 같은 쇼핑몰 호스팅과 <b>개인 자사몰 도메인</b>도 됩니다.</p>' +
+      '<div class="domain-list">' + platforms.map((d) => '<span>' + esc(d) + '</span>').join('') + '</div>' +
+      '<p class="muted small" style="margin-top:12px">주요 쇼핑몰과 그 서브주소, 그리고 자사몰 도메인을 모두 받습니다. ' +
+      'localhost·사설 IP·내부망 주소, 단축 URL, 포트가 붙은 주소는 서버에서 자동으로 차단됩니다.</p>' +
       '<p class="muted small" style="margin-top:8px">신고가 ' +
         ((state.meta && state.meta.report_hide_threshold) || 3) +
         '건 쌓인 좌판은 자동으로 숨겨지고, 관리자가 확인합니다.</p>'

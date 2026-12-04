@@ -96,12 +96,15 @@ curl -fsSL https://raw.githubusercontent.com/RubyCherrypapa/jampan-market/main/s
   - 솔트는 `.env` 의 `JAMPAN_VISIT_SALT` — 바꾸면 그 이후 UV 는 새로 쌓입니다(과거 기록은 유지).
 
 ### 스팸·사기 방지 (처음부터 포함)
-1. **허용 도메인 화이트리스트**
-   스마트스토어·브랜드스토어·네이버쇼핑·쿠팡·11번가·G마켓·옥션·SSG·롯데온·인터파크·
-   아이디어스·지그재그·에이블리·무신사·29CM·오늘의집·컬리·올리브영·당근·카카오쇼핑 등
-   (서브도메인 포함). 프론트와 서버 양쪽에서 검사하고, 서버가 최종 차단합니다.
-   `http/https` 이외의 스킴(`javascript:`, `data:` …), 단축 URL, 위장 도메인
-   (`smartstore.naver.com.evil.com`)은 거부합니다.
+1. **스토어 링크 도메인 정책** — 화이트리스트 없음
+   `http/https` 로 열리는 **공개 도메인이면 모두 등록**됩니다. 스마트스토어·쿠팡 같은 주요 몰은 물론
+   **카페24 · 아임웹** 같은 쇼핑몰 호스팅과 **개인 자사몰 도메인**까지 됩니다(이름표는 `카페24`·`아임웹`·`자사몰`).
+   프론트와 서버 양쪽에서 검사하고, 서버가 최종 판단합니다. 아래는 계속 거부합니다.
+   - `localhost`, `127.0.0.1`, `::1`, 사설·링크로컬 IP(`10.x`·`172.16-31.x`·`192.168.x`·`169.254.x`), IP 주소 그대로
+   - 내부망·예약 이름 (`.local`·`.internal`·`.lan`·`.home.arpa`·`.test`·`.invalid`·`.example`)
+   - `http/https` 이외의 스킴(`javascript:`, `data:`, `ftp:` …), 포트가 붙은 주소(`:8080`)
+   - 단축 URL(`bit.ly`·`han.gl` 등, `naver.me` 는 네이버 스토어 공식 링크라 허용)
+   - 형식이 깨진 주소(점 없음, `_` 같은 쓸 수 없는 문자, 아이디·비번이 붙은 주소)
 2. **신고**
    카드의 `🚨 신고` → 사유 선택(사기·먹튀 / 스팸 / 불법 링크 / 기타).
    같은 IP 는 24시간에 한 번만 신고할 수 있고, **미처리 신고 3건이면 자동 숨김**됩니다.
@@ -118,7 +121,7 @@ curl -fsSL https://raw.githubusercontent.com/RubyCherrypapa/jampan-market/main/s
 | 메서드 | 경로 | 설명 |
 |---|---|---|
 | GET | `/api/health` | 상태 확인 |
-| GET | `/api/meta` | 카테고리·허용 도메인·신고 사유 |
+| GET | `/api/meta` | 카테고리·주요 쇼핑몰 목록·차단 도메인·신고 사유 |
 | GET | `/api/stats` | 좌판 수·상점 수·오늘 등록 |
 | POST | `/api/biz/check` | 사업자번호 검증(가입 전 미리 확인) |
 | POST | `/api/auth/register` | 가입 (`kind=business\|personal`) |
@@ -161,7 +164,7 @@ JAMPAN_DB=./dev.db ADMIN_PIN=0514 python preview.py
 # → http://127.0.0.1:8099
 
 # 테스트
-cd server && python -m pytest tests -q     # 59개
+cd server && python -m pytest tests -q     # 104개
 ```
 
 화면만 따로 띄울 때는 `python3 -m http.server 8080` 후
@@ -180,7 +183,9 @@ cd server && python -m pytest tests -q     # 59개
 - 관리자 PIN 변경: `.env` 의 `ADMIN_PIN` 수정 후 재시작. 비워 두면 관리자 기능이 꺼집니다.
 - 방문통계 솔트: `.env` 의 `JAMPAN_VISIT_SALT` (바꾸면 이후 UV 가 새로 쌓입니다). 통계는 `daily_visits` 테이블에 쌓입니다.
 - 국세청 검증 켜기: 공공데이터포털에서 *국세청_사업자등록 상태조회* 활용신청 → `NTS_API_KEY` 에 인증키.
-- 허용 도메인 추가/변경: `.env` 의 `ALLOWED_DOMAINS` (쉼표 구분). 지정하지 않으면 내장 목록 사용.
+- 도메인 차단 추가: `.env` 의 `JAMPAN_BLOCKED_DOMAINS` (쉼표 구분).
+  기본으로는 단축 URL 서비스만 막고, 그 밖의 공개 도메인은 모두 허용합니다.
+  (예전 `ALLOWED_DOMAINS` 화이트리스트는 없어졌습니다 — 설정이 남아 있어도 무시됩니다.)
 - 신고 자동 숨김 기준: `REPORT_HIDE_THRESHOLD` (기본 3)
 - 초기 예시 좌판: DB 가 비어 있을 때만 삽입됩니다(`JAMPAN_SEED=0` 으로 끌 수 있음).
   지우고 싶으면 관리자 모드에서 삭제하거나 `data/jampan.db` 를 지우고 재시작하세요.

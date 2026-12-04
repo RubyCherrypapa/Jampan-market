@@ -3,7 +3,7 @@
     cd server
     python tests/run_tests.py
 
-pytest 가 설치돼 있으면 전체 테스트(59개)를 그대로 돌리고,
+pytest 가 설치돼 있으면 전체 테스트(104개)를 그대로 돌리고,
 없으면 내장 점검(가입 → 좌판 등록 → 필터 → 신고 → 관리자)을 실행합니다.
 """
 from __future__ import annotations
@@ -81,9 +81,13 @@ def run_builtin() -> int:
               json={"category": "craft", "shout": "수정된 문구", "url": "https://smartstore.naver.com/abc/products/1"}).status_code == 200)
         check("삭제", c.delete(f"/api/stalls/{sid}", headers=auth(token)).status_code == 200)
 
-        print("[허용 도메인]")
-        bad = c.post("/api/stalls", headers=auth(token), json={"shout": "피싱", "url": "https://phishing.example.com/login"})
-        check("화이트리스트 밖 차단", bad.status_code == 400, bad.text)
+        print("[스토어 링크 도메인]")
+        own = c.post("/api/stalls", headers=auth(token),
+                     json={"shout": "자사몰 좌판", "url": "https://rubycherrypapa.cafe24.com/product/1"})
+        check("자사몰(카페24) 등록", own.status_code == 200, own.text)
+        check("카페24 이름표", own.status_code == 200 and own.json()["stall"]["platform"] == "카페24")
+        bad = c.post("/api/stalls", headers=auth(token), json={"shout": "내부망", "url": "http://192.168.0.10/admin"})
+        check("사설 IP 차단", bad.status_code == 400, bad.text)
         js = c.post("/api/stalls", headers=auth(token), json={"shout": "스크립트", "url": "javascript:alert(1)"})
         check("javascript: 차단", js.status_code == 400)
 

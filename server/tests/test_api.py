@@ -25,6 +25,8 @@ def test_meta_lists_categories_and_domains(client):
     ids = [c["id"] for c in body["categories"]]
     assert "camping" in ids and "craft" in ids
     assert "smartstore.naver.com" in body["allowed_domains"]
+    assert "bit.ly" in body["blocked_domains"]
+    assert body["domain_policy"]["public_domains_allowed"] is True
     assert body["report_hide_threshold"] == 3
     assert {r["id"] for r in body["report_reasons"]} == {"scam", "spam", "illegal", "other"}
 
@@ -247,10 +249,12 @@ def test_max_stalls_per_user(client, monkeypatch):
     assert over.status_code == 409
 
 
-# ────────────────────────── 허용 도메인 화이트리스트 ──────────────────────────
+# ────────────────────────── 스토어 링크 도메인 정책 ──────────────────────────
+# 화이트리스트 없음: http/https 공개 도메인이면 주요 몰·카페24·아임웹·개인 자사몰 모두 통과.
 @pytest.mark.parametrize(
     "url",
     [
+        # 기존 주요 쇼핑몰 (이름표 유지)
         "https://smartstore.naver.com/rubycherrypapa/products/13895626283",
         "https://m.smartstore.naver.com/shop/products/1",        # 서브도메인
         "https://brand.naver.com/abc",
@@ -263,40 +267,104 @@ def test_max_stalls_per_user(client, monkeypatch):
         "https://www.idus.com/v2/product/1",
         "https://gift.kakao.com/product/1",
         "https://naver.me/abcdEF",
+        # 카페24 · 아임웹 (자사몰 호스팅)
+        "https://rubycherrypapa.cafe24.com/product/detail.html?product_no=1",
+        "https://cafe24.com/shop",
+        "https://rcj-camping.imweb.me/",
+        # 개인 자사몰 도메인
+        "https://www.mybrandshop.co.kr/products/1",
+        "https://shop.ruby-cherry.kr/item/9",
+        "https://rubycherrypapa.github.io/jampan-market/",
+        # 한글 도메인(IDN)
+        "https://내가게.kr/products/1",
+        # 스킴 없이 입력해도 https 로 정규화
+        "myshop.cafe24.com/product/1",
     ],
 )
-def test_whitelisted_domains_allowed(client, url):
+def test_public_store_domains_allowed(client, url):
     token = register_business(client).json()["token"]
-    r = client.post("/api/stalls", headers=auth(token), json={"shout": "허용 도메인 확인", "url": url})
+    r = client.post("/api/stalls", headers=auth(token), json={"shout": "등록 도메인 확인", "url": url})
     assert r.status_code == 200, f"{url} -> {r.status_code} {r.text}"
+
+
+@pytest.mark.parametrize(
+    "url, platform",
+    [
+        ("https://smartstore.naver.com/x/products/1", "스마트스토어"),
+        ("https://www.coupang.com/vp/products/1", "쿠팡"),
+        ("https://www.11st.co.kr/products/1", "11번가"),
+        ("https://www.gmarket.co.kr/item/1", "G마켓"),
+        ("https://www.ssg.com/item/1", "SSG"),
+        ("https://mystore.cafe24.com/product/1", "카페24"),
+        ("https://mystore.imweb.me/", "아임웹"),
+        ("https://www.mybrand.co.kr/", "자사몰"),
+        ("https://shop.ruby-cherry.kr/", "자사몰"),
+    ],
+)
+def test_platform_names(client, url, platform):
+    token = register_business(client).json()["token"]
+    r = client.post("/api/stalls", headers=auth(token), json={"shout": "플랫폼 이름표", "url": url})
+    assert r.status_code == 200, r.text
+    assert r.json()["stall"]["platform"] == platform
 
 
 @pytest.mark.parametrize(
     "url",
     [
-        "https://evil.example.com/shop",
-        "https://bit.ly/abc123",
+        # 내부망·로컬 주소
+        "http://localhost/x",
+        "http://localhost:8080/x",
+        "https://myshop.local/",
+        "https://api.internal/",
+        "https://printer.localdomain/",
+        "https://app.home.arpa/",
+        # IP 주소 (사설·링크로컬·루프백·공인 모두)
+        "http://127.0.0.1/",
+        "http://127.0.0.1:8001/api/health",
+        "http://10.0.0.5/",
+        "http://172.16.5.4/shop",
+        "http://172.31.0.1/",
         "http://192.168.0.10/admin",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://0.0.0.0/",
+        "http://[::1]/",
+        "https://[::1]:8443/x",
+        # 단축 URL
+        "https://bit.ly/abc123",
+        "https://han.gl/abcd",
+        "https://tinyurl.com/abcd",
+        # 스킴·형식 오류
         "javascript:alert(1)",
         "data:text/html;base64,PHNjcmlwdD4=",
-        "https://smartstore.naver.com.evil.com/x",  # 접미사 위장
         "ftp://smartstore.naver.com/x",
-        "https://rubycherrypapa.github.io/jampan-market/",
+        "https://shop.example.com:8443/x",   # 포트
+        "https://nodot",
+        "https://",
+        "https://user:pw@myshop.co.kr/x",     # 아이디·비번이 붙은 주소
+        "https://my_shop.co.kr/x",            # 쓸 수 없는 문자(_)
+        "https://.co.kr/",
+        "https://shop..co.kr/",
     ],
 )
-def test_non_whitelisted_domains_blocked(client, url):
+def test_internal_and_malformed_urls_blocked(client, url):
     token = register_business(client).json()["token"]
-    r = client.post("/api/stalls", headers=auth(token), json={"shout": "차단 도메인 확인", "url": url})
+    r = client.post("/api/stalls", headers=auth(token), json={"shout": "차단 주소 확인", "url": url})
     assert r.status_code == 400, f"{url} -> {r.status_code} {r.text}"
 
 
-def test_update_also_enforces_whitelist(client):
+def test_update_also_enforces_url_policy(client):
     token = register_business(client).json()["token"]
     sid = client.post("/api/stalls", headers=auth(token),
                       json={"shout": "정상 링크", "url": "https://smartstore.naver.com/u/products/1"}).json()["stall"]["id"]
+    # 사설 IP 로 바꿔치기 → 차단
     r = client.patch(f"/api/stalls/{sid}", headers=auth(token),
-                     json={"shout": "바꿔치기", "url": "https://phishing.example.com/login"})
+                     json={"shout": "바꿔치기", "url": "http://192.168.0.1/login"})
     assert r.status_code == 400
+    # 자사몰 도메인으로 바꾸는 건 허용
+    ok = client.patch(f"/api/stalls/{sid}", headers=auth(token),
+                      json={"shout": "자사몰로 이동", "url": "https://rubycherrypapa.cafe24.com/product/1"})
+    assert ok.status_code == 200
+    assert ok.json()["stall"]["platform"] == "카페24"
 
 
 # ────────────────────────── 신고 / 자동 숨김 ──────────────────────────

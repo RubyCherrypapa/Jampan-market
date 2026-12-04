@@ -6,7 +6,8 @@
  · FastAPI + SQLite (표준 라이브러리 sqlite3)
  · 토큰 기반 인증 (Bearer, DB에는 sha256 해시만 저장)
  · 비밀번호는 hashlib.pbkdf2_hmac(sha256) 로 해시
- · 스토어 링크는 http/https 이면서 허용된 쇼핑몰 도메인만 통과
+ · 스토어 링크는 http/https 공개 도메인이면 통과 (주요 쇼핑몰·카페24·아임웹·개인 자사몰)
+   — localhost·사설 IP·단축 URL·형식 오류는 차단
  · 신고 누적 3건이면 자동 숨김, ADMIN_PIN 으로 관리자 처리
 
 공개 주소 예)  https://<domain>/market-api/api/stalls
@@ -35,7 +36,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-APP_VERSION = "1.0.4"
+APP_VERSION = "1.0.6"
 
 # ────────────────────────────────────────────────────────────
 # 설정 (환경변수)
@@ -66,8 +67,18 @@ REPORT_HIDE_THRESHOLD = int(_env("REPORT_HIDE_THRESHOLD", "3") or 3)
 MAX_STALLS_PER_USER = int(_env("MAX_STALLS_PER_USER", "30") or 30)
 TOKEN_DAYS = int(_env("TOKEN_DAYS", "30") or 30)
 
-# 허용 도메인 화이트리스트 (서브도메인 포함 매칭)
-DEFAULT_ALLOWED_DOMAINS = [
+# ── 스토어 링크 도메인 정책 ──────────────────────────────────
+# 화이트리스트는 없앴습니다. http/https 로 열리는 '정상 공개 도메인'이면
+# 스마트스토어·쿠팡 같은 주요 몰, 카페24·아임웹 같은 호스팅 몰, 개인 자사몰 도메인까지
+# 모두 가입·좌판 등록을 통과합니다. 대신 아래 주소는 계속 막습니다.
+#   · localhost · 127.0.0.1 · ::1 · 사설/링크로컬 IP · IP 주소 그대로
+#   · .local · .internal · .lan 같은 내부망 이름, .test · .invalid · .example 같은 예약 TLD
+#   · 단축 URL (리다이렉트로 실제 목적지를 숨기는 주소)
+#   · 포트가 붙은 주소, http(s) 아닌 스킴, 점이 없는 등 형식이 깨진 주소
+
+# 주요 쇼핑몰 이름표 — platform_name() 과 '등록 가능한 링크' 안내(/api/meta 의 allowed_domains).
+# 더 이상 제한 목록이 아닙니다.
+KNOWN_SHOPPING_DOMAINS = [
     # 네이버
     "smartstore.naver.com",
     "brand.naver.com",
@@ -103,11 +114,53 @@ DEFAULT_ALLOWED_DOMAINS = [
     "kakao.com",
     "gift.kakao.com",
 ]
-ALLOWED_DOMAINS = [
+
+# 단축 URL 서비스 — 실제 목적지를 숨길 수 있어 계속 차단합니다. (naver.me 는 네이버 스토어 공식 링크라 예외)
+SHORTENER_DOMAINS = [
+    "bit.ly",
+    "bitly.com",
+    "t.co",
+    "goo.gl",
+    "is.gd",
+    "v.gd",
+    "ow.ly",
+    "buff.ly",
+    "tinyurl.com",
+    "cutt.ly",
+    "rebrand.ly",
+    "shorturl.at",
+    "han.gl",
+    "buly.kr",
+    "me2.do",
+    "url.kr",
+    "vo.la",
+]
+
+# 내부망·예약 이름 — 도메인 끝(suffix)으로 비교합니다.
+BLOCKED_HOST_SUFFIXES = [
+    "localhost",
+    "local",
+    "localdomain",
+    "internal",
+    "lan",
+    "home.arpa",
+    "test",
+    "invalid",
+    "example",
+]
+
+# 관리자가 나중에 특정 도메인을 막고 싶을 때: .env 의 JAMPAN_BLOCKED_DOMAINS (쉼표 구분)
+EXTRA_BLOCKED_DOMAINS = [
     d.strip().lower().lstrip(".")
-    for d in (_env("ALLOWED_DOMAINS") or ",".join(DEFAULT_ALLOWED_DOMAINS)).split(",")
+    for d in _env("JAMPAN_BLOCKED_DOMAINS").split(",")
     if d.strip()
 ]
+BLOCKED_DOMAINS = sorted(set(SHORTENER_DOMAINS) | set(EXTRA_BLOCKED_DOMAINS))
+
+# 안내용 주요 쇼핑몰 목록 (예전 이름 유지 — 화이트리스트가 아닙니다)
+DEFAULT_ALLOWED_DOMAINS = list(KNOWN_SHOPPING_DOMAINS)
+
+ALLOWED_DOMAINS = [d.strip().lower().lstrip(".") for d in DEFAULT_ALLOWED_DOMAINS if d.strip()]
 
 # ────────────────────────────────────────────────────────────
 # 카테고리
@@ -228,47 +281,93 @@ def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def domain_allowed(host: str) -> bool:
-    host = (host or "").lower().rstrip(".")
-    if not host:
-        return False
-    for d in ALLOWED_DOMAINS:
-        if host == d or host.endswith("." + d):
-            return True
-    return False
+_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_IPV4_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
+
+
+def normalize_host(host: str) -> str:
+    """소문자·끝점 제거·IDN(한글 도메인)을 punycode 로. 형식이 깨졌으면 ''."""
+    h = (host or "").strip().lower().rstrip(".")
+    if not h:
+        return ""
+    if any(ord(ch) > 127 for ch in h):
+        try:
+            h = h.encode("idna").decode("ascii")
+        except Exception:
+            return ""
+    return h
+
+
+def _suffix_hit(host: str, suffixes: List[str]) -> bool:
+    return any(host == s or host.endswith("." + s) for s in suffixes)
+
+
+def host_blocked_reason(host: str) -> str:
+    """등록하면 안 되는 호스트면 사유 문구, 괜찮으면 ''. (빈 문자열 = 통과)"""
+    h = normalize_host(host)
+    if not h:
+        return "올바른 스토어 주소가 아닙니다."
+    # IPv6 리터럴([::1] 등) 과 IP 주소 그대로 — 자사몰 주소는 도메인으로 받습니다
+    if ":" in h or h.startswith("["):
+        return "IP 주소로 된 링크는 등록할 수 없습니다. 도메인 주소를 넣어 주세요."
+    if _IPV4_RE.match(h):
+        return "IP 주소로 된 링크는 등록할 수 없습니다. 도메인 주소를 넣어 주세요."
+    if _suffix_hit(h, BLOCKED_HOST_SUFFIXES):
+        return "localhost·내부망 주소는 등록할 수 없습니다."
+    if "." not in h:
+        return "도메인 형식이 아닙니다. (예: 내스토어.cafe24.com)"
+    if len(h) > 253:
+        return "도메인이 너무 깁니다."
+    labels = h.split(".")
+    if any(not _LABEL_RE.match(lbl) for lbl in labels):
+        return "도메인 형식이 올바르지 않습니다."
+    tld = labels[-1]
+    if not (tld.startswith("xn--") or re.fullmatch(r"[a-z]{2,24}", tld)):
+        return "도메인 형식이 올바르지 않습니다."
+    if _suffix_hit(h, BLOCKED_DOMAINS):
+        return "단축 URL 은 등록할 수 없습니다. 실제 스토어 주소를 넣어 주세요."
+    return ""
 
 
 def validate_store_url(raw: str) -> Tuple[str, str]:
-    """(정규화된 URL, 플랫폼 이름) 을 돌려주고, 규칙에 어긋나면 HTTPException."""
+    """(정규화된 URL, 플랫폼 이름) 을 돌려주고, 규칙에 어긋나면 HTTPException.
+
+    화이트리스트 없이 http/https 공개 도메인은 모두 통과합니다.
+    막는 것: localhost·사설/링크로컬 IP·IP 리터럴, 내부망/예약 이름, 단축 URL,
+    포트가 붙은 주소, http(s) 아닌 스킴, 형식이 깨진 주소.
+    """
     url = (raw or "").strip()
     if not url:
         raise HTTPException(status_code=400, detail="스토어 링크를 입력해 주세요.")
     if len(url) > 500:
         raise HTTPException(status_code=400, detail="링크가 너무 깁니다. (500자 이하)")
-    if not re.match(r"^https?://", url, re.I):
+    # 스킴이 없을 때만 https:// 를 붙입니다. javascript:·data: 같은 스킴은 그대로 두고 아래에서 막습니다.
+    if not re.match(r"^[a-z][a-z0-9+.-]*:", url, re.I):
         url = "https://" + url.lstrip("/")
     if " " in url or any(ch in url for ch in "\t\r\n<>\"'\\"):
         raise HTTPException(status_code=400, detail="링크에 공백이나 사용할 수 없는 문자가 있습니다.")
-    parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https"):
+    try:
+        parsed = urlparse(url)
+        port = parsed.port  # 잘못된 포트면 ValueError
+    except ValueError:
+        raise HTTPException(status_code=400, detail="링크 형식이 올바르지 않습니다.")
+    if (parsed.scheme or "").lower() not in ("http", "https"):
         raise HTTPException(status_code=400, detail="http:// 또는 https:// 링크만 등록할 수 있습니다.")
     if not parsed.netloc or parsed.username or parsed.password:
         raise HTTPException(status_code=400, detail="올바른 스토어 주소가 아닙니다.")
-    host = (parsed.hostname or "").lower()
-    if not domain_allowed(host):
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"'{host}' 는 등록할 수 없는 도메인입니다. "
-                "스마트스토어·쿠팡·11번가·G마켓·옥션·SSG·IDUS·카카오쇼핑 등 "
-                "검증된 주요 쇼핑몰 링크만 등록할 수 있습니다."
-            ),
-        )
+    if port is not None:
+        raise HTTPException(status_code=400, detail="포트 번호가 붙은 주소는 등록할 수 없습니다.")
+    host = parsed.hostname or ""
+    reason = host_blocked_reason(host)
+    if reason:
+        shown = normalize_host(host) or url
+        raise HTTPException(status_code=400, detail=f"'{shown}' — {reason}")
     return url, platform_name(host)
 
 
 def platform_name(host: str) -> str:
-    h = (host or "").lower()
+    """주요 쇼핑몰은 이름표를, 카페24·아임웹은 플랫폼명을, 그 밖의 도메인은 '자사몰'."""
+    h = normalize_host(host)
     table = [
         ("smartstore.naver.com", "스마트스토어"),
         ("brand.naver.com", "브랜드스토어"),
@@ -295,11 +394,14 @@ def platform_name(host: str) -> str:
         ("oliveyoung.co.kr", "올리브영"),
         ("daangn.com", "당근"),
         ("kakao.com", "카카오쇼핑"),
+        # 쇼핑몰 호스팅
+        ("cafe24.com", "카페24"),
+        ("imweb.me", "아임웹"),
     ]
     for d, name in table:
         if h == d or h.endswith("." + d):
             return name
-    return h
+    return "자사몰"
 
 
 _rl_lock = threading.Lock()
@@ -696,7 +798,14 @@ def meta() -> Dict[str, Any]:
         counts[r["category"]] = r["c"]
     return {
         "categories": [{**c, "count": counts.get(c["id"], 0)} for c in CATEGORIES],
+        # 주요 쇼핑몰 목록(안내용) — 이제 제한 목록이 아닙니다. 공개 도메인 자사몰도 등록됩니다.
         "allowed_domains": ALLOWED_DOMAINS,
+        "blocked_domains": BLOCKED_DOMAINS,
+        "domain_policy": {
+            "public_domains_allowed": True,
+            "hosting_platforms": ["카페24", "아임웹", "자사몰"],
+            "blocked": ["localhost", "사설 IP", "내부망 이름", "단축 URL", "포트 포함 주소", "형식 오류"],
+        },
         "report_reasons": [
             {"id": "scam", "label": "사기·먹튀 의심"},
             {"id": "spam", "label": "스팸·광고 도배"},
