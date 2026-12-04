@@ -1444,7 +1444,7 @@
               '<button class="stall-user-clear" id="stallUserClear" type="button">× 전체 보기</button></div>'
           : '') +
         '<p class="small muted" id="stallSummary" style="margin:0 0 10px">' +
-          (narrowed ? '조건에 맞는 좌판 ' : '전체 좌판 ') + '<b style="color:var(--gold)">' + (data.total || 0) + '</b>개' +
+          (narrowed ? '조건에 맞는 좌판 ' : (state.stallStatus === 'all' ? '전체 좌판 ' : '좌판 ')) + '<b style="color:var(--gold)">' + (data.total || 0) + '</b>개' +
           (stLabel ? ' <span class="muted">' + stLabel + '</span>' : '') +
         '</p>';
 
