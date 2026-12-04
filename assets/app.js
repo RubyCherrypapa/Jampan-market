@@ -1383,10 +1383,10 @@
 
   function stallFilterChip(id, label, n) {
     return '<button class="sfilter' + (state.stallStatus === id ? ' is-on' : '') + '" data-sfilter="' + id + '" type="button">' +
-      label + ' <b>' + (n || 0) + '</b></button>';
+      label + (n == null ? '' : ' <b>' + n + '</b>') + '</button>';
   }
 
-  function adminStallRow(s) {
+  function adminStallRow(s, legacy) {
     const hidden = !!s.hidden;
     const url = safeUrl(s.url);
     return (
@@ -1395,19 +1395,19 @@
           '<span class="sr-state ' + (hidden ? 'off' : 'on') + '">' + (hidden ? '숨김' : '노출중') + '</span>' +
           '<span class="small muted sr-id">#' + s.id + ' · ' + esc(s.category_label || '') + '</span>' +
         '</div>' +
-        '<div class="sr-title">' + esc(s.title || '(제목 없음)') + '</div>' +
+        '<div class="sr-title">' + esc(s.title || s.shout || '(제목 없음)') + '</div>' +
         '<div class="sr-meta">' +
-          '<span class="sr-shop">🏪 ' + esc(s.seller_name || '알 수 없는 상점') + '</span>' +
+          '<span class="sr-shop">🏪 ' + esc(s.seller_name || s.shop || '알 수 없는 상점') + '</span>' +
           (url
             ? '<a class="sr-url" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(hostOf(s.url)) + ' ↗</a>'
             : '<span class="sr-url">' + esc(s.url) + '</span>') +
         '</div>' +
-        '<div class="sr-stats small muted">👣 클릭 ' + (s.clicks || 0) + ' · 🚨 신고 ' + (s.reports || 0) +
+        '<div class="sr-stats small muted">👣 클릭 ' + (s.clicks || 0) + ' · 🚨 신고 ' + (s.reports || s.report_count || 0) +
           ' · ' + esc(String(s.created_at || '').slice(0, 10)) + '</div>' +
         '<div class="sr-acts">' +
           (hidden
             ? '<button class="btn btn-primary btn-sm" data-stall-restore="' + s.id + '" type="button">👁️ 숨김 해제</button>'
-            : '<button class="btn btn-ghost btn-sm" data-stall-hide="' + s.id + '" type="button">🙈 숨김</button>') +
+            : (legacy ? '' : '<button class="btn btn-ghost btn-sm" data-stall-hide="' + s.id + '" type="button">🙈 숨김</button>')) +
           '<button class="btn btn-danger btn-sm" data-stall-del="' + s.id + '" type="button">🗑️ 삭제</button>' +
         '</div>' +
       '</article>'
@@ -1425,16 +1425,20 @@
     try {
       const data = await api('/api/admin/stalls?' + stallQuery(), { adminPin: state.adminPin });
       const items = data.items || [];
-      const counts = data.counts || { all: 0, visible: 0, hidden: 0 };
+      const legacy = !data.counts;            // v1.0.9 서버: 숨김 API·사업자/검색 필터 없음
+      const counts = data.counts || null;
       const narrowed = !!(state.stallUser || (state.stallQ || '').trim());
       const stLabel = state.stallStatus === 'hidden' ? ' · 숨김만' : (state.stallStatus === 'visible' ? ' · 노출중만' : '');
 
       const head = adminTabs('stalls') +
+        (legacy
+          ? '<div class="form-msg info">서버가 아직 v1.0.10 이전입니다. <b>🙈 숨김</b>과 <b>사업자 필터</b>는 서버 코드를 v1.0.10 으로 올린 뒤에 됩니다. 지금은 삭제·숨김 해제만 할 수 있습니다.</div>'
+          : '') +
         '<div class="stall-tools">' +
           '<div class="stall-filters">' +
-            stallFilterChip('all', '전체', counts.all) +
-            stallFilterChip('visible', '노출중', counts.visible) +
-            stallFilterChip('hidden', '숨김', counts.hidden) +
+            stallFilterChip('all', '전체', counts ? counts.all : null) +
+            stallFilterChip('visible', '노출중', counts ? counts.visible : null) +
+            stallFilterChip('hidden', '숨김', counts ? counts.hidden : null) +
           '</div>' +
           '<label class="searchbox stall-search"><span aria-hidden="true">🔍</span>' +
             '<input id="stallQ" type="search" placeholder="제목 · 상점명 · 링크 검색" autocomplete="off" value="' + esc(state.stallQ || '') + '"></label>' +
@@ -1449,7 +1453,7 @@
         '</p>';
 
       const list = items.length
-        ? items.map(adminStallRow).join('')
+        ? items.map((s) => adminStallRow(s, legacy)).join('')
         : '<div class="form-msg info">' + (narrowed ? '조건에 맞는 좌판이 없습니다.' : '아직 등록된 좌판이 없습니다.') + '</div>';
 
       openModal('관리자 모드', head + '<div class="stall-list" id="stallList">' + list + '</div>', (root) => {
