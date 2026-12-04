@@ -828,3 +828,167 @@ def test_public_stats_does_not_leak_visits(client):
     pub = client.get("/api/stats").json()
     assert set(pub) == {"stalls", "businesses", "new_today", "clicks"}
     assert client.get("/api/meta").status_code == 200
+
+
+# ────────────────────────── 입점 사업자 목록 · 개별 쪽지 ──────────────────────────
+def _mk_stall(client, token, shout="쪽지 테스트 좌판", url="https://smartstore.naver.com/t/products/1"):
+    r = client.post("/api/stalls", headers=auth(token), json={"shout": shout, "url": url})
+    assert r.status_code == 200, r.text
+    return r.json()["stall"]["id"]
+
+
+def _send(client, user_id, title="쪽지 제목", body="쪽지 본문입니다.", pin="9999"):
+    return client.post(
+        "/api/admin/messages",
+        headers={"X-Admin-Pin": pin},
+        json={"user_id": user_id, "title": title, "body": body},
+    )
+
+
+def test_admin_sellers_requires_pin(client):
+    assert client.get("/api/admin/sellers").status_code == 401
+    assert client.get("/api/admin/sellers", headers={"X-Admin-Pin": "0000"}).status_code == 401
+    assert client.get("/api/admin/sellers", headers={"Authorization": "Bearer nope"}).status_code == 401
+
+
+def test_admin_sellers_lists_business_only_without_secrets(client):
+    b1 = register_business(client, biz_no=make_biz_no("111111111"), shop="첫째상점").json()
+    b2 = register_business(client, biz_no=make_biz_no("222222222"), shop="둘째상점").json()
+    personal = register_personal(client, phone="01077778888").json()
+    # 좌판 수: b1 2개, b2 1개
+    _mk_stall(client, b1["token"])
+    _mk_stall(client, b1["token"], shout="두 번째 좌판", url="https://smartstore.naver.com/t/products/2")
+    _mk_stall(client, b2["token"])
+
+    r = client.get("/api/admin/sellers", headers=ADMIN)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    items = body["items"]
+    assert body["total"] == 2
+    # 좌판 많은 순
+    assert [s["id"] for s in items] == [b1["user"]["id"], b2["user"]["id"]]
+    assert items[0]["name"] == "첫째상점"
+    assert items[0]["stall_count"] == 2 and items[0]["hidden_count"] == 0
+    assert items[1]["stall_count"] == 1
+    assert len(items[0]["biz_no"]) == 10 and items[0]["created_at"]
+
+    # 비밀번호·토큰 등 보안값은 응답에 절대 없다 (필드 이름 자체가 없어야 한다)
+    assert set(items[0]) == {
+        "id", "name", "phone", "biz_no", "biz_status", "biz_detail",
+        "stall_count", "hidden_count", "message_count", "unread_count", "created_at",
+    }
+    low = r.text.lower()
+    for forbidden in ("pw_hash", "password", "token", "pbkdf2", "sha256"):
+        assert forbidden not in low
+    # 개인 회원 정보(휴대폰)가 새어 나오지 않는다
+    assert personal["user"]["phone_masked"] not in r.text
+    assert "01077778888" not in r.text
+    # 사업자 가입에는 휴대폰을 받지 않으므로 null 이 정상
+    assert items[0]["phone"] is None
+
+
+def test_admin_sellers_search_filters_by_name_or_biz_no(client):
+    b1 = register_business(client, biz_no=make_biz_no("333333333"), shop="검색될상점").json()
+    register_business(client, biz_no=make_biz_no("444444444"), shop="안나올상점")
+    found = client.get("/api/admin/sellers?q=검색될", headers=ADMIN).json()
+    assert [s["id"] for s in found["items"]] == [b1["user"]["id"]]
+    assert found["total"] == 1
+    # 사업자번호 일부로도 찾는다
+    by_no = client.get(f"/api/admin/sellers?q={b1['user']['biz_no'][:5]}", headers=ADMIN).json()
+    assert [s["id"] for s in by_no["items"]] == [b1["user"]["id"]]
+    # LIKE 와일드카드는 글자 그대로 취급(%) — 전부 매칭되지 않는다
+    assert client.get("/api/admin/sellers?q=%25", headers=ADMIN).json()["items"] == []
+
+
+def test_admin_send_message_and_seller_reads_it(client):
+    seller = register_business(client, shop="쪽지받는상점").json()
+    sid = seller["user"]["id"]
+
+    sent = _send(client, sid, title="좌판 링크 확인 부탁", body="두 번째 좌판 링크가 404 입니다.\n확인 부탁드려요.")
+    assert sent.status_code == 200, sent.text
+    msg = sent.json()["message"]
+    assert msg["user_id"] == sid and msg["read_at"] is None and msg["read"] is False
+    assert sent.json()["target"]["name"] == "쪽지받는상점"
+
+    # 사업자 본인: 목록 + 미읽음 1
+    inbox = client.get("/api/messages", headers=auth(seller["token"]))
+    assert inbox.status_code == 200
+    assert inbox.headers["cache-control"].startswith("no-store")
+    assert "Authorization" in inbox.headers.get("vary", "")
+    body = inbox.json()
+    assert body["unread_count"] == 1
+    assert [m["id"] for m in body["items"]] == [msg["id"]]
+    assert body["items"][0]["body"].count("\n") == 1
+
+    # 읽음 처리 → read_at 기록, 미읽음 0
+    read = client.post(f"/api/messages/{msg['id']}/read", headers=auth(seller["token"]))
+    assert read.status_code == 200, read.text
+    first_read_at = read.json()["message"]["read_at"]
+    assert first_read_at and read.json()["message"]["read"] is True
+    assert client.get("/api/messages", headers=auth(seller["token"])).json()["unread_count"] == 0
+
+    # 다시 눌러도 처음 읽은 시각이 유지된다(멱등)
+    again = client.post(f"/api/messages/{msg['id']}/read", headers=auth(seller["token"]))
+    assert again.status_code == 200 and again.json()["message"]["read_at"] == first_read_at
+
+    # 새 쪽지가 오면 다시 미읽음 1
+    _send(client, sid, title="두 번째 쪽지", body="추가 안내입니다.")
+    assert client.get("/api/messages", headers=auth(seller["token"])).json()["unread_count"] == 1
+
+    # 관리자 발송 내역 — 읽음 여부와 상점명
+    sent_list = client.get("/api/admin/messages", headers=ADMIN).json()
+    assert sent_list["total"] == 2 and sent_list["unread"] == 1
+    assert sent_list["items"][0]["title"] == "두 번째 쪽지"
+    assert all(m["shop"] == "쪽지받는상점" for m in sent_list["items"])
+    assert [m["read"] for m in sent_list["items"]] == [False, True]
+
+
+def test_admin_message_target_and_text_validation(client):
+    personal = register_personal(client).json()
+    assert _send(client, 99999).status_code == 404
+    assert _send(client, personal["user"]["id"]).status_code == 400
+
+    seller = register_business(client).json()
+    sid = seller["user"]["id"]
+    assert _send(client, sid, title="").status_code == 400
+    assert _send(client, sid, title="제" * 81).status_code == 400
+    assert _send(client, sid, body="").status_code == 400
+    assert _send(client, sid, body="본" * 2001).status_code == 400
+    # PIN 없이/틀린 PIN 으로는 보낼 수 없다
+    assert client.post("/api/admin/messages", json={"user_id": sid, "title": "제목", "body": "본문"}).status_code == 401
+    assert _send(client, sid, pin="0000").status_code == 401
+    # 실패한 요청은 저장되지 않는다
+    assert client.get("/api/admin/messages", headers=ADMIN).json()["total"] == 0
+
+
+def test_messages_are_private_to_the_target_seller(client):
+    a = register_business(client, biz_no=make_biz_no("555555555"), shop="A상점").json()
+    b = register_business(client, biz_no=make_biz_no("666666666"), shop="B상점").json()
+    msg_id = _send(client, a["user"]["id"], title="A에게만", body="A 사장님만 보는 쪽지").json()["message"]["id"]
+
+    # 다른 사업자는 목록에 없다
+    inbox_b = client.get("/api/messages", headers=auth(b["token"])).json()
+    assert inbox_b["items"] == [] and inbox_b["unread_count"] == 0
+    # 남의 쪽지 읽음 처리는 403, 없는 쪽지는 404
+    assert client.post(f"/api/messages/{msg_id}/read", headers=auth(b["token"])).status_code == 403
+    assert client.post("/api/messages/99999/read", headers=auth(a["token"])).status_code == 404
+    # 비로그인은 빈 목록 / 읽음 처리는 401
+    guest = client.get("/api/messages")
+    assert guest.json() == {"ok": True, "items": [], "unread_count": 0}
+    assert guest.headers["cache-control"].startswith("no-store")
+    assert client.post(f"/api/messages/{msg_id}/read").status_code == 401
+    # 개인 회원도 남의 쪽지를 읽을 수 없다
+    personal = register_personal(client).json()
+    assert client.post(f"/api/messages/{msg_id}/read", headers=auth(personal["token"])).status_code == 403
+
+    # 관리자 발송 내역은 사업자별로 걸러 볼 수 있다
+    _send(client, b["user"]["id"], title="B에게", body="B 사장님 안내")
+    only_a = client.get(f"/api/admin/messages?user_id={a['user']['id']}", headers=ADMIN).json()
+    assert [m["id"] for m in only_a["items"]] == [msg_id]
+
+
+def test_app_version_is_1_0_9(client):
+    import server
+
+    assert server.APP_VERSION == "1.0.9"
+    assert client.get("/health").json()["version"] == "1.0.9"

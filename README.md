@@ -84,6 +84,20 @@ curl -fsSL https://raw.githubusercontent.com/RubyCherrypapa/jampan-market/main/s
   배너를 닫아도 상단 `📢 공지` 버튼으로 언제든 다시 볼 수 있습니다.
 - 로그인/로그아웃하면 공지를 다시 불러옵니다(보이는 공지 범위가 달라지므로).
 
+### 쪽지 (관리자 → 개별 사업자)
+- 관리자 모드(`PIN` 입력) → **👥 입점 사업자** 탭에 가입한 사업자 목록이 뜹니다.
+  상점명 · 국세청 확인 상태 · 휴대폰 · 사업자번호 · 등록 좌판 수(숨김 포함) · 가입일 · 보낸 쪽지 수를 보여주고,
+  좌판이 많은 순(같으면 최근 가입 순)으로 정렬합니다. 상점명·사업자번호·휴대폰으로 바로 검색할 수 있습니다.
+  응답에는 필요한 칸만 담고 **비밀번호 해시·토큰은 어떤 경우에도 내려가지 않습니다**.
+- 각 사업자 행의 **✉️ 쪽지** 버튼 → 제목(80자)·본문(2000자)을 적어 그 사업자에게만 보냅니다.
+  같은 탭 아래 **보낸 쪽지 · 읽음 상태**에서 누가 언제 읽었는지 확인할 수 있습니다.
+- 사업자가 로그인하면 미읽음 쪽지가 있을 때 자동으로 **✉️ 내 쪽지함** 모달이 뜹니다(공지 자동 팝업보다 우선, 다른 모달은 덮지 않음).
+  **확인(읽음 처리)** 을 누르면 서버에 `read_at` 이 기록되어 다음 접속부터는 자동으로 뜨지 않고,
+  상단 **✉️ 쪽지** 버튼(미읽음 배지)으로 언제든 다시 볼 수 있습니다.
+- 사업자는 자기에게 온 쪽지만 조회·읽음 처리할 수 있습니다(남의 쪽지는 403, 없는 쪽지는 404).
+- 참고: 사업자 가입은 사업자등록번호로만 받기 때문에 목록의 **휴대폰 칸은 대부분 비어 있습니다**(개인 회원만 휴대폰을 받습니다).
+  연락처가 필요하면 가입 폼에 휴대폰(선택)을 추가하는 후속 작업이 필요합니다.
+
 ### 방문통계 (관리자 전용)
 - 관리자 모드(`PIN` 입력) → **📊 방문통계** 탭. 손님에게는 어떤 경로로도 숫자가 내려가지 않습니다.
   - 상단 요약: 오늘 순방문자(UV) · 오늘 조회수(PV) · 어제 대비(PV) · 누적 좌판 클릭 (+ 누적 UV/PV)
@@ -166,7 +180,7 @@ JAMPAN_DB=./dev.db ADMIN_PIN=0514 python preview.py
 # → http://127.0.0.1:8099
 
 # 테스트
-cd server && python -m pytest tests -q     # 106개
+cd server && python -m pytest tests -q     # 113개
 ```
 
 화면만 따로 띄울 때는 `python3 -m http.server 8080` 후
@@ -188,7 +202,8 @@ cd server && python -m pytest tests -q     # 106개
   sudo sed -i 's/^MAX_STALLS_PER_USER=.*/MAX_STALLS_PER_USER=3/' /opt/jampan-api/.env && sudo systemctl restart jampan-api && sleep 1 && curl -fsS https://129-203-181-176.sslip.io/market-api/api/meta | grep -o '"max_stalls_per_user":[0-9]*'
   ```
 - **코드 + 설정 함께 갱신** (예: 1인당 좌판 3개 제한). `.env` 의 `MAX_STALLS_PER_USER` 까지 3으로 바꾸고 재시작한 뒤,
-  `/api/meta` 가 `"max_stalls_per_user":3` 을 내려주는지 확인합니다.
+  `/api/meta` 가 `"max_stalls_per_user":3` 을 내려주는지 확인합니다. 쪽지 기능(`seller_messages` 테이블)은
+  재시작할 때 자동으로 만들어집니다.
   ```bash
   sudo curl -fsSL https://raw.githubusercontent.com/RubyCherrypapa/Jampan-market/main/server/server.py -o /opt/jampan-api/server.py && sudo sed -i 's/^MAX_STALLS_PER_USER=.*/MAX_STALLS_PER_USER=3/' /opt/jampan-api/.env && sudo systemctl restart jampan-api && sleep 1 && curl -fsS https://129-203-181-176.sslip.io/market-api/health && curl -fsS https://129-203-181-176.sslip.io/market-api/api/meta | grep -o '"max_stalls_per_user":[0-9]*'
   ```

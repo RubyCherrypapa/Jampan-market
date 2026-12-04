@@ -46,6 +46,10 @@
     noticeVersion: '',
     noticeEditingId: null,
     noticeAutoShown: false,   // 이번 세션에서 공지 자동 팝업을 이미 띄웠는지
+    messages: [],             // 내게 온 쪽지(사업자)
+    msgUnread: 0,
+    msgAutoShown: false,      // 이번 세션에서 쪽지 자동 팝업을 이미 띄웠는지
+    sellerQ: '',              // 관리자 · 입점 사업자 검색어
   };
 
   // ── 작은 도우미 ──────────────────────────────
@@ -148,6 +152,25 @@
     if (diff < 86400 * 7) return Math.floor(diff / 86400) + '일 전';
     const kst = new Date(d.getTime() + 9 * 3600 * 1000);
     return (kst.getUTCMonth() + 1) + '월 ' + kst.getUTCDate() + '일';
+  }
+
+  function fmtPhone(p) {
+    const d = String(p || '').replace(/\D/g, '');
+    if (d.length === 11) return d.slice(0, 3) + '-' + d.slice(3, 7) + '-' + d.slice(7);
+    if (d.length === 10) return d.slice(0, 3) + '-' + d.slice(3, 6) + '-' + d.slice(6);
+    return String(p || '');
+  }
+
+  function fmtBizNo(v) {
+    const d = String(v || '').replace(/\D/g, '');
+    return d.length === 10 ? d.slice(0, 3) + '-' + d.slice(3, 5) + '-' + d.slice(5) : String(v || '');
+  }
+
+  function bizStatusBadge(s) {
+    if (s.biz_status === 'verified') return '<span class="badge badge-ok">✔ 국세청 확인</span>';
+    if (s.biz_status === 'format_ok') return '<span class="badge badge-wait">✔ 번호 확인</span>';
+    if (s.biz_status === 'closed') return '<span class="badge badge-wait">휴·폐업</span>';
+    return '<span class="badge badge-wait">확인 대기</span>';
   }
 
   function toast(msg, kind) {
@@ -580,6 +603,118 @@
     });
   }
 
+  // ── 쪽지 (관리자 → 나) ─────────────────────────────────────────────
+  function renderMsgArea() {
+    const btn = $('#msgOpenBtn');
+    if (!btn) return;
+    const isBiz = !!(state.user && state.user.kind === 'business');
+    btn.hidden = !isBiz;
+    const badge = $('#msgBadge');
+    if (!badge) return;
+    const n = state.msgUnread || 0;
+    badge.textContent = n > 99 ? '99+' : String(n);
+    badge.hidden = !(isBiz && n > 0);
+    btn.title = n > 0 ? '새 쪽지 ' + n + '통이 있습니다' : '내 쪽지함';
+  }
+
+  // opts.auto: false 로 부르면 자동 팝업을 건너뜁니다(쪽지 읽음 처리 직후 등).
+  async function loadMessages(opts) {
+    if (!state.user) {
+      state.messages = [];
+      state.msgUnread = 0;
+      renderMsgArea();
+      return;
+    }
+    try {
+      const data = await api('/api/messages', {});
+      state.messages = data.items || [];
+      state.msgUnread = data.unread_count || 0;
+    } catch (e) {
+      state.messages = [];
+      state.msgUnread = 0;
+    }
+    renderMsgArea();
+    if (!opts || opts.auto !== false) autoOpenMessages();
+  }
+
+  // 미읽음 쪽지가 있고 다른 모달이 안 열려 있으면 한 번 자동으로 띄웁니다.
+  // (공지 자동 팝업보다 먼저 불러 쪽지가 우선하도록 start() 에서 순서를 잡습니다)
+  function autoOpenMessages() {
+    if (state.msgAutoShown) return;
+    if (!state.msgUnread) return;
+    if (!state.messages || !state.messages.length) return;
+    const root = $('#modalRoot');
+    if (root && !root.hidden) return;
+    openMessages();
+  }
+
+  function msgCard(m) {
+    const unread = !m.read_at;
+    return (
+      '<article class="msg-item' + (unread ? ' is-unread' : '') + '">' +
+        '<div class="msg-head">' +
+          '<span class="msg-tag' + (unread ? ' is-new' : '') + '">' + (unread ? '새 쪽지' : '읽음') + '</span>' +
+          '<span class="small muted">' + esc(fmtWhen(m.created_at)) + '</span>' +
+        '</div>' +
+        '<h4>' + esc(m.title) + '</h4>' +
+        '<div class="msg-body">' + nl2br(esc(m.body)) + '</div>' +
+        (unread
+          ? '<div class="msg-acts"><button class="btn btn-primary btn-sm" type="button" data-msg-read="' + m.id + '">확인 (읽음 처리)</button></div>'
+          : '') +
+      '</article>'
+    );
+  }
+
+  function openMessages() {
+    const items = state.messages || [];
+    if (!items.length) {
+      toast('받은 쪽지가 없습니다.', 'info');
+      renderMsgArea();
+      return;
+    }
+    state.msgAutoShown = true;   // 한 번 본 뒤에는 자동 팝업을 다시 띄우지 않습니다.
+    const unread = items.filter((m) => !m.read_at).length;
+    const body =
+      '<p class="small muted" style="margin:-2px 0 10px">' +
+        (unread
+          ? '새 쪽지 <b style="color:var(--amber)">' + unread + '</b>통이 있습니다. 확인을 누르면 읽음으로 바뀝니다.'
+          : '받은 쪽지 ' + items.length + '통 · 모두 읽었습니다.') +
+      '</p>' +
+      '<div class="msg-list">' + items.map(msgCard).join('') + '</div>' +
+      '<div class="notice-foot">' +
+        '<button class="btn btn-primary btn-block" type="button" id="msgClose">확인</button>' +
+      '</div>';
+
+    openModal('✉️ 내 쪽지함', body, (root) => {
+      root.querySelectorAll('[data-msg-read]').forEach((b) => {
+        b.onclick = () => markMessageRead(Number(b.dataset.msgRead));
+      });
+      const closeBtn = root.querySelector('#msgClose');
+      if (closeBtn) closeBtn.onclick = () => { closeModal(); renderMsgArea(); };
+    });
+  }
+
+  async function markMessageRead(id) {
+    try {
+      const data = await api('/api/messages/' + id + '/read', { method: 'POST' });
+      const m = (state.messages || []).find((x) => x.id === id);
+      if (m && data.message) {
+        m.read_at = data.message.read_at;
+        m.read = true;
+      }
+      state.msgUnread = (state.messages || []).filter((x) => !x.read_at).length;
+      renderMsgArea();
+      if (state.msgUnread === 0) {
+        closeModal();
+        toast('쪽지를 모두 확인했습니다.', 'ok');
+      } else {
+        openMessages();
+      }
+    } catch (e) {
+      toast(e.message, 'err');
+    }
+  }
+
   // ── 로그인 상태 ─────────────────────────────────────────────────────────
   function renderAuthArea() {
     const u = state.user;
@@ -595,6 +730,7 @@
         : '개인 회원';
     }
     if (!isBiz) $('#myArea').hidden = true;
+    renderMsgArea();
   }
 
   async function loadMe() {
@@ -807,6 +943,8 @@
             localStorage.setItem(LS_TOKEN, data.token);
             closeModal();
             renderAuthArea();
+            state.msgAutoShown = false;
+            await loadMessages();   // 미읽음 쪽지가 있으면 공지보다 먼저 팝업
             await loadNotices();
             toast(mode === 'register' ? '가입 완료! 좌판을 열어 보세요.' : '로그인했습니다.', 'ok');
             if (state.user.kind === 'business') {
@@ -1012,6 +1150,7 @@
     return (
       '<div class="admin-tabs">' +
         '<button class="atab' + (active === 'reports' ? ' is-on' : '') + '" data-atab="reports" type="button">🚨 신고</button>' +
+        '<button class="atab' + (active === 'sellers' ? ' is-on' : '') + '" data-atab="sellers" type="button">👥 입점 사업자</button>' +
         '<button class="atab' + (active === 'notices' ? ' is-on' : '') + '" data-atab="notices" type="button">📢 공지 관리</button>' +
         '<button class="atab' + (active === 'stats' ? ' is-on' : '') + '" data-atab="stats" type="button">📊 방문통계</button>' +
         '<button class="btn btn-ghost btn-sm" id="adminOut" type="button">관리자 나가기</button>' +
@@ -1059,6 +1198,7 @@
 
   async function renderAdmin(tab) {
     if (tab) state.adminTab = tab;
+    if (state.adminTab === 'sellers') return renderAdminSellers();
     if (state.adminTab === 'notices') return renderAdminNotices();
     if (state.adminTab === 'stats') return renderAdminStats();
     state.adminTab = 'reports';
@@ -1368,6 +1508,160 @@
     }
   }
 
+  // ── 관리자 · 입점 사업자 / 개별 쪽지 ───────────
+  function sellerCard(s) {
+    const phone = s.phone ? fmtPhone(s.phone) : '—';
+    const search = [s.name, s.biz_no, s.phone].join(' ').toLowerCase();
+    const newTag = s.unread_count > 0
+      ? '<span class="msg-dot">새 쪽지 ' + s.unread_count + '</span>'
+      : '';
+    return (
+      '<article class="seller-card" data-seller="' + s.id + '" data-search="' + esc(search) + '">' +
+        '<div class="seller-top">' +
+          '<div class="seller-name">' + esc(s.name) + ' ' + newTag + '</div>' +
+          bizStatusBadge(s) +
+        '</div>' +
+        '<div class="seller-meta">' +
+          '<span class="seller-k">휴대폰</span><span class="seller-v">' + esc(phone) + '</span>' +
+          '<span class="seller-k">사업자번호</span><span class="seller-v">' + esc(fmtBizNo(s.biz_no)) + '</span>' +
+          '<span class="seller-k">좌판</span><span class="seller-v">' + (s.stall_count || 0) + '개' +
+            (s.hidden_count ? ' <span class="muted small">(숨김 ' + s.hidden_count + ')</span>' : '') + '</span>' +
+          '<span class="seller-k">가입일</span><span class="seller-v">' + esc(String(s.created_at || '').slice(0, 10)) + '</span>' +
+        '</div>' +
+        '<div class="seller-acts">' +
+          '<button class="btn btn-primary btn-sm" type="button" data-msg-to="' + s.id + '">✉️ 쪽지</button>' +
+          (s.message_count ? '<span class="small muted">보낸 쪽지 ' + s.message_count + '통</span>' : '') +
+        '</div>' +
+      '</article>'
+    );
+  }
+
+  function msgSentRow(m) {
+    return (
+      '<div class="msg-sent-item">' +
+        '<div class="top">' +
+          '<span class="small"><b>' + esc(m.shop || '(알 수 없음)') + '</b>' +
+            (m.read_at
+              ? '<span class="msg-read-tag">읽음 ' + esc(String(m.read_at).slice(5, 10)) + '</span>'
+              : '<span class="msg-unread-tag">미읽음</span>') +
+          '</span>' +
+          '<span class="small muted">' + esc(fmtWhen(m.created_at)) + '</span>' +
+        '</div>' +
+        '<div class="msg-sent-title">' + esc(m.title) + '</div>' +
+      '</div>'
+    );
+  }
+
+  async function renderAdminSellers() {
+    openModal('관리자 모드', '<p class="muted small">입점 사업자를 불러오는 중…</p>');
+    try {
+      const [data, sent] = await Promise.all([
+        api('/api/admin/sellers', { adminPin: state.adminPin }),
+        api('/api/admin/messages?limit=50', { adminPin: state.adminPin }),
+      ]);
+      const items = data.items || [];
+      const msgs = sent.items || [];
+      const head = adminTabs('sellers') +
+        '<p class="small muted" style="margin:0 0 12px">입점 사업자 <b style="color:var(--gold)">' + items.length + '</b>곳 · ' +
+          '보낸 쪽지 <b>' + (sent.total || 0) + '</b>통 (미읽음 <b style="color:var(--amber)">' + (sent.unread || 0) + '</b>) · ' +
+          '<span id="sellerCount">' + items.length + '곳 표시</span></p>';
+      const searchBox = items.length
+        ? '<label class="searchbox seller-search"><span aria-hidden="true">🔍</span>' +
+            '<input id="sellerQ" type="search" placeholder="상점명 · 사업자번호 · 휴대폰 검색" autocomplete="off" value="' + esc(state.sellerQ || '') + '"></label>'
+        : '';
+      const list = items.length
+        ? items.map(sellerCard).join('')
+        : '<div class="form-msg info">아직 가입한 사업자가 없습니다.</div>';
+      const sentList = msgs.length
+        ? msgs.map(msgSentRow).join('')
+        : '<p class="muted small">아직 보낸 쪽지가 없습니다.</p>';
+
+      openModal('관리자 모드',
+        head + searchBox + '<div class="seller-list" id="sellerList">' + list + '</div>' +
+        '<p class="section-mini" style="margin-top:16px">보낸 쪽지 · 읽음 상태</p>' +
+        '<div class="msg-sent">' + sentList + '</div>',
+        (root) => {
+          bindAdminTabs(root);
+          const input = root.querySelector('#sellerQ');
+          const countEl = root.querySelector('#sellerCount');
+          const applyFilter = () => {
+            const k = (input.value || '').trim().toLowerCase();
+            state.sellerQ = input.value;
+            let shown = 0;
+            root.querySelectorAll('[data-seller]').forEach((el) => {
+              const hit = !k || (el.dataset.search || '').indexOf(k) !== -1;
+              el.hidden = !hit;
+              if (hit) shown += 1;
+            });
+            if (countEl) countEl.textContent = shown + '곳 표시';
+          };
+          if (input) {
+            input.addEventListener('input', applyFilter);
+            applyFilter();
+          }
+          root.querySelectorAll('[data-msg-to]').forEach((b) => {
+            b.onclick = () => {
+              const s = items.find((x) => String(x.id) === b.dataset.msgTo);
+              if (s) openComposeMessage(s);
+            };
+          });
+        }
+      );
+    } catch (e) {
+      openModal('관리자 모드', adminTabs('sellers') + '<div class="form-msg err">' + esc(e.message) + '</div>', bindAdminTabs);
+    }
+  }
+
+  function openComposeMessage(seller) {
+    const body =
+      '<div class="form-msg info"><b>' + esc(seller.name) + '</b> 사장님께만 보이는 쪽지입니다. ' +
+        '사장님이 로그인하면 자동으로 뜨고, <b>확인</b>을 누르면 읽음으로 바뀝니다.</div>' +
+      '<div class="field"><label for="msgTitle">제목 <span class="counter"><span id="msgTitleLen">0</span>/80</span></label>' +
+        '<input id="msgTitle" maxlength="80" placeholder="예) 좌판 링크 수정 부탁드립니다"></div>' +
+      '<div class="field"><label for="msgBody">본문 <span class="counter"><span id="msgBodyLen">0</span>/2000</span></label>' +
+        '<textarea id="msgBody" maxlength="2000" placeholder="사장님께 전할 내용을 적어 주세요. 여러 줄도 됩니다."></textarea></div>' +
+      '<div id="msgFormMsg"></div>' +
+      '<div style="display:flex;gap:8px;margin-top:11px">' +
+        '<button class="btn btn-ghost btn-block" id="msgCancel" type="button">취소</button>' +
+        '<button class="btn btn-primary btn-block" id="msgSend" type="button">쪽지 보내기</button>' +
+      '</div>';
+
+    openModal('✉️ ' + seller.name + ' 님께 쪽지', body, (root) => {
+      const t = root.querySelector('#msgTitle');
+      const b = root.querySelector('#msgBody');
+      const lenT = root.querySelector('#msgTitleLen');
+      const lenB = root.querySelector('#msgBodyLen');
+      const sync = () => { lenT.textContent = t.value.length; lenB.textContent = b.value.length; };
+      t.addEventListener('input', sync);
+      b.addEventListener('input', sync);
+      root.querySelector('#msgCancel').onclick = () => renderAdminSellers();
+
+      const send = root.querySelector('#msgSend');
+      send.onclick = async () => {
+        const title = t.value.trim();
+        const text = b.value.trim();
+        const box = root.querySelector('#msgFormMsg');
+        if (title.length < 2) { box.innerHTML = '<div class="form-msg err">쪽지 제목을 2자 이상 적어 주세요.</div>'; return; }
+        if (text.length < 2) { box.innerHTML = '<div class="form-msg err">쪽지 본문을 2자 이상 적어 주세요.</div>'; return; }
+        send.disabled = true;
+        send.textContent = '보내는 중…';
+        try {
+          await api('/api/admin/messages', {
+            method: 'POST',
+            adminPin: state.adminPin,
+            body: { user_id: seller.id, title: title, body: text },
+          });
+          toast(seller.name + ' 님께 쪽지를 보냈습니다.', 'ok');
+          await renderAdminSellers();
+        } catch (e) {
+          box.innerHTML = '<div class="form-msg err">' + esc(e.message) + '</div>';
+          send.disabled = false;
+          send.textContent = '쪽지 보내기';
+        }
+      };
+    });
+  }
+
   function reasonLabel(id) {
     const map = { scam: '사기·먹튀 의심', spam: '스팸·광고', illegal: '불법 링크', other: '기타' };
     return map[id] || id;
@@ -1406,6 +1700,10 @@
       loadMine();
     };
     $('#adminOpenBtn').onclick = openAdmin;
+    $('#msgOpenBtn').onclick = () => {
+      if (!state.user) { openAuth('business', 'login'); return; }
+      loadMessages({ auto: false }).then(openMessages);
+    };
     $('#safeLinkBtn').onclick = openSafeLinks;
     $('#noticeClose').onclick = hideNotice;
     $('#announceOpen').onclick = openNotices;
@@ -1419,6 +1717,7 @@
     $('#logoutBtn').onclick = async () => {
       try { await api('/api/auth/logout', { method: 'POST' }); } catch (e) {}
       state.token = null; state.user = null;
+      state.messages = []; state.msgUnread = 0; state.msgAutoShown = false;
       localStorage.removeItem(LS_TOKEN);
       renderAuthArea();
       $('#myArea').hidden = true;
@@ -1461,6 +1760,7 @@
     await loadMeta();
     await loadMe();
     renderAuthArea();
+    await loadMessages();   // 사업자 미읽음 쪽지 자동 팝업 (다른 모달을 덮지 않음)
     await Promise.all([loadStalls(), loadStats(), loadNotices()]);
     if (state.user && state.user.kind === 'business') await loadMine();
   }

@@ -36,7 +36,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-APP_VERSION = "1.0.8"
+APP_VERSION = "1.0.9"
 
 # ────────────────────────────────────────────────────────────
 # 설정 (환경변수)
@@ -531,6 +531,18 @@ create table if not exists notices (
 );
 create index if not exists ix_notices_visible on notices(active, target, id);
 
+-- 관리자 → 개별 사업자 쪽지 (read_at 이 NULL 이면 미읽음)
+create table if not exists seller_messages (
+    id          integer primary key autoincrement,
+    user_id     integer not null references users(id) on delete cascade,
+    title       text not null,
+    body        text not null,
+    created_at  text not null,
+    read_at     text
+);
+create index if not exists ix_seller_messages_user on seller_messages(user_id, id);
+create index if not exists ix_seller_messages_unread on seller_messages(user_id, read_at);
+
 create table if not exists meta (
     key   text primary key,
     value text
@@ -664,6 +676,12 @@ class NoticePatchIn(BaseModel):
     body: Optional[str] = None
     target: Optional[str] = None
     active: Optional[bool] = None
+
+
+class AdminMessageIn(BaseModel):
+    user_id: int
+    title: str
+    body: str
 
 
 # ────────────────────────────────────────────────────────────
@@ -1622,3 +1640,209 @@ def admin_delete_notice(
         _notice_or_404(conn, notice_id)
         conn.execute("delete from notices where id=?", (notice_id,))
     return {"ok": True, "message": f"공지 #{notice_id} 를 삭제했습니다."}
+
+
+# ────────────────────────────────────────────────────────────
+# 쪽지 — 관리자 → 개별 사업자
+# ────────────────────────────────────────────────────────────
+# 보안: 아래 응답은 users 에서 필요한 칸만 골라 내보냅니다.
+#       pw_hash·토큰·세션은 어떤 응답에도 넣지 않습니다.
+MESSAGE_TITLE_MAX = 80
+MESSAGE_BODY_MAX = 2000
+
+
+def message_row(r: sqlite3.Row) -> Dict[str, Any]:
+    return {
+        "id": r["id"],
+        "user_id": r["user_id"],
+        "title": r["title"],
+        "body": r["body"],
+        "created_at": r["created_at"],
+        "read_at": r["read_at"],
+        "read": r["read_at"] is not None,
+    }
+
+
+def _clean_message_title(raw: str) -> str:
+    t = re.sub(r"\s+", " ", (raw or "")).strip()
+    if len(t) < 2:
+        raise bad("쪽지 제목을 2자 이상 적어 주세요.")
+    if len(t) > MESSAGE_TITLE_MAX:
+        raise bad(f"쪽지 제목은 {MESSAGE_TITLE_MAX}자 이하로 적어 주세요.")
+    return t
+
+
+def _clean_message_body(raw: str) -> str:
+    b = (raw or "").replace("\r\n", "\n").strip()
+    if len(b) < 2:
+        raise bad("쪽지 본문을 2자 이상 적어 주세요.")
+    if len(b) > MESSAGE_BODY_MAX:
+        raise bad(f"쪽지 본문은 {MESSAGE_BODY_MAX}자 이하로 적어 주세요.")
+    return b
+
+
+def _like_pattern(raw: str) -> str:
+    """LIKE 검색어 — 사용자가 넣은 %·_ 는 글자 그대로 찾습니다."""
+    s = (raw or "").strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{s}%"
+
+
+@app.get("/api/admin/sellers")
+def admin_sellers(
+    request: FastAPIRequest,
+    q: str = Query(default=""),
+    x_admin_pin: Optional[str] = Header(default=None),
+) -> Dict[str, Any]:
+    """입점 사업자 목록 — 좌판이 많은 순, 같으면 최근 가입 순.
+    응답에는 상점명·사업자번호·휴대폰·상태·좌판 수·가입일만 담고
+    비밀번호 해시·토큰 같은 보안값은 절대 넣지 않습니다."""
+    require_admin(request, x_admin_pin)
+    where = "u.kind = 'business'"
+    params: List[Any] = []
+    if (q or "").strip():
+        where += " and (u.name like ? escape '\\' or u.biz_no like ? escape '\\' or u.phone like ? escape '\\')"
+        like = _like_pattern(q)
+        params += [like, like, like]
+    with db() as conn:
+        rows = conn.execute(
+            f"""
+            select u.id, u.name, u.phone, u.biz_no, u.biz_status, u.biz_detail, u.created_at,
+                   (select count(*) from stalls s where s.user_id = u.id) as stall_count,
+                   (select count(*) from stalls s where s.user_id = u.id and s.hidden = 1) as hidden_count,
+                   (select count(*) from seller_messages m where m.user_id = u.id) as message_count,
+                   (select count(*) from seller_messages m where m.user_id = u.id and m.read_at is null) as unread_count
+            from users u
+            where {where}
+            order by stall_count desc, u.id desc
+            """,
+            params,
+        ).fetchall()
+    items = [
+        {
+            "id": r["id"],
+            "name": r["name"],
+            "phone": r["phone"],
+            "biz_no": r["biz_no"],
+            "biz_status": r["biz_status"],
+            "biz_detail": r["biz_detail"],
+            "stall_count": int(r["stall_count"] or 0),
+            "hidden_count": int(r["hidden_count"] or 0),
+            "message_count": int(r["message_count"] or 0),
+            "unread_count": int(r["unread_count"] or 0),
+            "created_at": r["created_at"],
+        }
+        for r in rows
+    ]
+    return {"ok": True, "items": items, "total": len(items)}
+
+
+@app.post("/api/admin/messages")
+def admin_send_message(
+    body: AdminMessageIn,
+    request: FastAPIRequest,
+    x_admin_pin: Optional[str] = Header(default=None),
+) -> Dict[str, Any]:
+    """특정 사업자에게 쪽지 한 통을 보냅니다."""
+    require_admin(request, x_admin_pin)
+    title = _clean_message_title(body.title)
+    text = _clean_message_body(body.body)
+    ts = iso(now_utc())
+    with db() as conn:
+        target = conn.execute("select id, kind, name from users where id=?", (body.user_id,)).fetchone()
+        if not target:
+            raise bad("해당 사업자를 찾을 수 없습니다.", 404)
+        if target["kind"] != "business":
+            raise bad("사업자 회원에게만 쪽지를 보낼 수 있습니다.", 400)
+        cur = conn.execute(
+            "insert into seller_messages(user_id,title,body,created_at) values(?,?,?,?)",
+            (target["id"], title, text, ts),
+        )
+        row = conn.execute("select * from seller_messages where id=?", (cur.lastrowid,)).fetchone()
+    return {
+        "ok": True,
+        "message": message_row(row),
+        "target": {"id": target["id"], "name": target["name"]},
+        "notice": f"{target['name']} 님께 쪽지를 보냈습니다.",
+    }
+
+
+@app.get("/api/admin/messages")
+def admin_sent_messages(
+    request: FastAPIRequest,
+    user_id: Optional[int] = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=300),
+    x_admin_pin: Optional[str] = Header(default=None),
+) -> Dict[str, Any]:
+    """관리자가 보낸 쪽지 목록 — 사업자별 필터와 읽음 여부(read_at)를 함께 봅니다."""
+    require_admin(request, x_admin_pin)
+    where = ""
+    params: List[Any] = []
+    if user_id is not None:
+        where = "where m.user_id = ?"
+        params.append(user_id)
+    with db() as conn:
+        rows = conn.execute(
+            f"""
+            select m.*, u.name as shop, u.kind as shop_kind
+            from seller_messages m
+            left join users u on u.id = m.user_id
+            {where}
+            order by m.id desc limit ?
+            """,
+            params + [limit],
+        ).fetchall()
+        total = conn.execute("select count(*) c from seller_messages").fetchone()["c"]
+        unread = conn.execute(
+            "select count(*) c from seller_messages where read_at is null"
+        ).fetchone()["c"]
+    items = []
+    for r in rows:
+        item = message_row(r)
+        item["shop"] = r["shop"]
+        items.append(item)
+    return {"ok": True, "items": items, "total": int(total or 0), "unread": int(unread or 0)}
+
+
+@app.get("/api/messages")
+def my_messages(
+    response: Response,
+    user: Optional[Dict[str, Any]] = Depends(current_user_optional),
+) -> Dict[str, Any]:
+    """로그인한 사업자 본인에게 온 쪽지 목록 + 미읽음 수.
+    비로그인(또는 만료 토큰)이면 빈 목록을 돌려줍니다."""
+    response.headers["Cache-Control"] = "no-store, private"
+    response.headers["Vary"] = "Authorization"
+    if not user:
+        return {"ok": True, "items": [], "unread_count": 0}
+    with db() as conn:
+        rows = conn.execute(
+            "select * from seller_messages where user_id=? order by id desc limit 50",
+            (user["id"],),
+        ).fetchall()
+    items = [message_row(r) for r in rows]
+    return {
+        "ok": True,
+        "items": items,
+        "unread_count": sum(1 for m in items if not m["read"]),
+    }
+
+
+@app.post("/api/messages/{message_id}/read")
+def read_message(
+    message_id: int,
+    user: Dict[str, Any] = Depends(require_user),
+) -> Dict[str, Any]:
+    """본인에게 온 쪽지의 read_at 을 기록합니다. 남의 쪽지는 403."""
+    with db() as conn:
+        row = conn.execute("select * from seller_messages where id=?", (message_id,)).fetchone()
+        if not row:
+            raise bad("쪽지를 찾을 수 없습니다.", 404)
+        if row["user_id"] != user["id"]:
+            raise bad("본인에게 온 쪽지만 읽음 처리할 수 있습니다.", 403)
+        if row["read_at"] is None:
+            conn.execute(
+                "update seller_messages set read_at=? where id=?",
+                (iso(now_utc()), message_id),
+            )
+        row = conn.execute("select * from seller_messages where id=?", (message_id,)).fetchone()
+    return {"ok": True, "message": message_row(row)}
