@@ -36,7 +36,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-APP_VERSION = "1.0.6"
+APP_VERSION = "1.0.8"
 
 # ────────────────────────────────────────────────────────────
 # 설정 (환경변수)
@@ -64,7 +64,10 @@ VISIT_SALT = _env("JAMPAN_VISIT_SALT", "jampan-visit-v1")
 VISIT_STATS_DAYS = int(_env("VISIT_STATS_DAYS", "14") or 14)
 SEED_ENABLED = _env("JAMPAN_SEED", "1") not in ("0", "false", "no")
 REPORT_HIDE_THRESHOLD = int(_env("REPORT_HIDE_THRESHOLD", "3") or 3)
-MAX_STALLS_PER_USER = int(_env("MAX_STALLS_PER_USER", "30") or 30)
+# 계정당 좌판 등록 상한 (기본 3개). 이 값은 '새 좌판 등록'에만 적용됩니다.
+# 이미 상한을 넘겨 등록된 좌판(예: 예전 30개 상한 시절 25개)은 그대로 두고,
+# 조회·수정·삭제는 막지 않습니다(수정해도 개수는 늘지 않음).
+MAX_STALLS_PER_USER = int(_env("MAX_STALLS_PER_USER", "3") or 3)
 TOKEN_DAYS = int(_env("TOKEN_DAYS", "30") or 30)
 
 # ── 스토어 링크 도메인 정책 ──────────────────────────────────
@@ -1107,7 +1110,10 @@ def create_stall(
     with db() as conn:
         cnt = conn.execute("select count(*) c from stalls where user_id=?", (user["id"],)).fetchone()["c"]
         if cnt >= MAX_STALLS_PER_USER:
-            raise bad(f"좌판은 계정당 {MAX_STALLS_PER_USER}개까지 올릴 수 있습니다.", 409)
+            raise bad(
+                f"좌판은 계정당 {MAX_STALLS_PER_USER}개까지 올릴 수 있습니다. "
+                "이미 올린 좌판을 수정하거나 삭제한 뒤 새로 올려 주세요."
+            )
         dup = conn.execute(
             "select 1 from stalls where user_id=? and url=? and category=?", (user["id"], url, category)
         ).fetchone()

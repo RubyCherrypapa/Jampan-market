@@ -621,7 +621,7 @@
       const items = data.items || [];
       $('#myArea').hidden = false;
       $('#myHint').innerHTML = '총 ' + items.length + '개 · 좌판은 계정당 ' +
-        (state.meta ? state.meta.max_stalls_per_user || 30 : 30) + '개까지 올릴 수 있습니다. ' +
+        (state.meta ? state.meta.max_stalls_per_user || 3 : 3) + '개까지 올릴 수 있습니다. ' +
         '신고가 3건 쌓이면 자동으로 숨겨지고, 수정하면 다시 노출됩니다.';
       $('#myList').innerHTML = items.map(myRow).join('') ||
         '<p class="muted small">아직 올린 좌판이 없습니다. “＋ 새 좌판”으로 첫 좌판을 열어 보세요.</p>';

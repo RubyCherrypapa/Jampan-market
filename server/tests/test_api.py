@@ -236,7 +236,27 @@ def test_search_and_sort_and_click(client):
     assert hot[0]["id"] == s1 and hot[0]["clicks"] == 3
 
 
-def test_max_stalls_per_user(client, monkeypatch):
+def test_max_stalls_per_user_defaults_to_three(client):
+    """기본 상한은 3개 — 3개까지는 등록되고 4번째는 400 으로 막힌다."""
+    assert client.get("/api/meta").json()["max_stalls_per_user"] == 3
+
+    token = register_business(client).json()["token"]
+    for i in range(3):
+        r = client.post("/api/stalls", headers=auth(token),
+                        json={"shout": f"상품 {i}", "url": f"https://smartstore.naver.com/m/products/{i}"})
+        assert r.status_code == 200, r.text
+
+    over = client.post("/api/stalls", headers=auth(token),
+                       json={"shout": "초과 상품", "url": "https://smartstore.naver.com/m/products/9"})
+    assert over.status_code == 400
+    assert "3개" in over.json()["detail"]
+
+    mine = client.get("/api/me/stalls", headers=auth(token)).json()["items"]
+    assert len(mine) == 3
+
+
+def test_max_stalls_per_user_env_override(client, monkeypatch):
+    """환경변수(MAX_STALLS_PER_USER)로 바꾼 값도 그대로 적용된다."""
     import server
 
     monkeypatch.setattr(server, "MAX_STALLS_PER_USER", 2)
@@ -246,7 +266,47 @@ def test_max_stalls_per_user(client, monkeypatch):
                            json={"shout": f"상품 {i}", "url": f"https://smartstore.naver.com/m/products/{i}"}).status_code == 200
     over = client.post("/api/stalls", headers=auth(token),
                        json={"shout": "초과 상품", "url": "https://smartstore.naver.com/m/products/9"})
-    assert over.status_code == 409
+    assert over.status_code == 400
+
+
+def test_legacy_over_limit_stalls_stay_usable(client, monkeypatch):
+    """예전 상한(30개) 시절에 3개를 넘겨 올린 좌판도 조회·수정·삭제는 그대로 된다."""
+    import server
+
+    monkeypatch.setattr(server, "MAX_STALLS_PER_USER", 30)
+    token = register_business(client).json()["token"]
+    ids = []
+    for i in range(5):
+        r = client.post("/api/stalls", headers=auth(token),
+                        json={"shout": f"옛 좌판 {i}", "url": f"https://smartstore.naver.com/old/products/{i}"})
+        assert r.status_code == 200, r.text
+        ids.append(r.json()["stall"]["id"])
+
+    # 상한을 3개로 내린다 — 기존 좌판은 숨겨지거나 지워지지 않는다.
+    monkeypatch.setattr(server, "MAX_STALLS_PER_USER", 3)
+    mine = client.get("/api/me/stalls", headers=auth(token)).json()["items"]
+    assert len(mine) == 5
+    assert {s["id"] for s in mine} == set(ids)
+
+    # 조회(공개 목록)·수정·삭제 모두 정상
+    assert client.get(f"/api/stalls/{ids[0]}").status_code == 200
+    patched = client.patch(f"/api/stalls/{ids[0]}", headers=auth(token),
+                           json={"shout": "고친 문구", "url": "https://smartstore.naver.com/old/products/0"})
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["stall"]["shout"] == "고친 문구"
+    assert client.delete(f"/api/stalls/{ids[1]}", headers=auth(token)).status_code == 200
+
+    # 아직 4개(상한 초과)라 신규 등록은 계속 막힌다.
+    assert client.post("/api/stalls", headers=auth(token),
+                       json={"shout": "새 좌판", "url": "https://smartstore.naver.com/new/products/1"}).status_code == 400
+
+    # 3개까지 줄이면 다시 등록된다(상한은 '새 등록'에만 적용).
+    assert client.delete(f"/api/stalls/{ids[2]}", headers=auth(token)).status_code == 200
+    assert client.delete(f"/api/stalls/{ids[3]}", headers=auth(token)).status_code == 200
+    ok = client.post("/api/stalls", headers=auth(token),
+                     json={"shout": "새 좌판", "url": "https://smartstore.naver.com/new/products/2"})
+    assert ok.status_code == 200, ok.text
+    assert len(client.get("/api/me/stalls", headers=auth(token)).json()["items"]) == 3
 
 
 # ────────────────────────── 스토어 링크 도메인 정책 ──────────────────────────

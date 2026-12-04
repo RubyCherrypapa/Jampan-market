@@ -68,6 +68,8 @@ curl -fsSL https://raw.githubusercontent.com/RubyCherrypapa/jampan-market/main/s
 - 카테고리를 고르지 않으면 **홍보 문구·링크를 보고 자동 분류**합니다.
 - 카드의 `상점 입장 →` 은 `target="_blank" rel="noopener noreferrer"` 로 실제 스토어를 엽니다.
 - 클릭 수·등록 시각·플랫폼(스마트스토어/쿠팡/…) 표시.
+- 사업자 한 명이 올릴 수 있는 좌판은 **기본 3개**(`MAX_STALLS_PER_USER`). 상한을 넘긴 기존 좌판은
+  그대로 두고 조회·수정·삭제할 수 있으며, **새 좌판 등록만** 막힙니다.
 
 ### 공지 (판매자 전용 / 전체 공개)
 - 관리자 모드(`PIN` 입력) → **📢 공지 관리** 탭에서 제목·본문·대상(`판매자 전용`/`전체 공개`)을 정해 등록합니다.
@@ -164,7 +166,7 @@ JAMPAN_DB=./dev.db ADMIN_PIN=0514 python preview.py
 # → http://127.0.0.1:8099
 
 # 테스트
-cd server && python -m pytest tests -q     # 104개
+cd server && python -m pytest tests -q     # 106개
 ```
 
 화면만 따로 띄울 때는 `python3 -m http.server 8080` 후
@@ -180,6 +182,11 @@ cd server && python -m pytest tests -q     # 104개
   ```bash
   sudo curl -fsSL https://raw.githubusercontent.com/RubyCherrypapa/Jampan-market/main/server/server.py -o /opt/jampan-api/server.py && sudo systemctl restart jampan-api && sleep 1 && curl -fsS https://129-203-181-176.sslip.io/market-api/health
   ```
+- **코드 + 설정 함께 갱신** (예: 1인당 좌판 3개 제한). `.env` 의 `MAX_STALLS_PER_USER` 까지 3으로 바꾸고 재시작한 뒤,
+  `/api/meta` 가 `"max_stalls_per_user":3` 을 내려주는지 확인합니다.
+  ```bash
+  sudo curl -fsSL https://raw.githubusercontent.com/RubyCherrypapa/Jampan-market/main/server/server.py -o /opt/jampan-api/server.py && sudo sed -i 's/^MAX_STALLS_PER_USER=.*/MAX_STALLS_PER_USER=3/' /opt/jampan-api/.env && sudo systemctl restart jampan-api && sleep 1 && curl -fsS https://129-203-181-176.sslip.io/market-api/health && curl -fsS https://129-203-181-176.sslip.io/market-api/api/meta | grep -o '"max_stalls_per_user":[0-9]*'
+  ```
 - 관리자 PIN 변경: `.env` 의 `ADMIN_PIN` 수정 후 재시작. 비워 두면 관리자 기능이 꺼집니다.
 - 방문통계 솔트: `.env` 의 `JAMPAN_VISIT_SALT` (바꾸면 이후 UV 가 새로 쌓입니다). 통계는 `daily_visits` 테이블에 쌓입니다.
 - 국세청 검증 켜기: 공공데이터포털에서 *국세청_사업자등록 상태조회* 활용신청 → `NTS_API_KEY` 에 인증키.
@@ -187,6 +194,8 @@ cd server && python -m pytest tests -q     # 104개
   기본으로는 단축 URL 서비스만 막고, 그 밖의 공개 도메인은 모두 허용합니다.
   (예전 `ALLOWED_DOMAINS` 화이트리스트는 없어졌습니다 — 설정이 남아 있어도 무시됩니다.)
 - 신고 자동 숨김 기준: `REPORT_HIDE_THRESHOLD` (기본 3)
+- 1인당 좌판 수: `MAX_STALLS_PER_USER` (기본 **3**). 값을 늘리려면 `.env` 수정 후 재시작.
+  이미 상한을 넘겨 등록된 좌판은 지워지지 않고, 조회·수정·삭제·노출은 그대로 됩니다(신규 등록만 차단).
 - 초기 예시 좌판: DB 가 비어 있을 때만 삽입됩니다(`JAMPAN_SEED=0` 으로 끌 수 있음).
   지우고 싶으면 관리자 모드에서 삭제하거나 `data/jampan.db` 를 지우고 재시작하세요.
 - **주의**: 기존 RCJ 현황판 설치 스크립트(`rcj-dashboard/server/install.sh`)를 다시 돌리면
