@@ -45,6 +45,7 @@
     notices: [],
     noticeVersion: '',
     noticeEditingId: null,
+    noticeAutoShown: false,   // 이번 세션에서 공지 자동 팝업을 이미 띄웠는지
   };
 
   // ── 작은 도우미 ──────────────────────────────
@@ -499,7 +500,8 @@
     return first.target === 'seller' && isBiz ? '[사장님 공지]' : '[공지]';
   }
 
-  async function loadNotices() {
+  // opts.auto: false 로 부르면 자동 팝업을 건너뜁니다(관리자 공지 등록·수정·삭제 직후 등).
+  async function loadNotices(opts) {
     try {
       const data = await api('/api/notices', {});
       state.notices = data.items || [];
@@ -509,6 +511,18 @@
       state.noticeVersion = '';
     }
     renderAnnounce();
+    if (!opts || opts.auto !== false) autoOpenNotices();
+  }
+
+  // 공지가 있고 오늘 다시 보지 않기를 누르지 않았다면, 열려 있는 모달이 없을 때만 한 번 자동으로 띄웁니다.
+  // (관리자·로그인·좌판등록·신고 등 다른 모달을 덮어쓰지 않도록, 세션당 한 번만)
+  function autoOpenNotices() {
+    if (state.noticeAutoShown) return;
+    if (!state.notices || !state.notices.length) return;
+    if (noticeSnoozedToday()) return;
+    const root = $('#modalRoot');
+    if (root && !root.hidden) return;
+    openNotices();
   }
 
   function renderAnnounce() {
@@ -536,6 +550,7 @@
       toast('지금은 공지가 없습니다.', 'info');
       return;
     }
+    state.noticeAutoShown = true;   // 한 번 본 뒤에는 자동 팝업을 다시 띄우지 않습니다.
     const body =
       '<div class="notice-list">' +
         list.map((n) => (
@@ -1304,7 +1319,7 @@
               await api('/api/admin/notices', { method: 'POST', adminPin: state.adminPin, body: payload });
               toast(payload.active ? '공지를 등록했습니다.' : '공지를 숨김 상태로 저장했습니다.', 'ok');
             }
-            await loadNotices();
+            await loadNotices({ auto: false });   // 관리자 공지 작업 직후에는 자동 팝업을 띄우지 않습니다.
             await renderAdminNotices();
           } catch (e) {
             msg.innerHTML = '<div class="form-msg err">' + esc(e.message) + '</div>';
@@ -1320,7 +1335,7 @@
             try {
               await api('/api/admin/notices/' + n.id, { method: 'PATCH', adminPin: state.adminPin, body: { active: !n.active } });
               toast(n.active ? '공지를 숨겼습니다.' : '공지를 노출했습니다.', 'ok');
-              await loadNotices();
+              await loadNotices({ auto: false });
               await renderAdminNotices();
             } catch (e) { toast(e.message, 'err'); }
           };
@@ -1342,7 +1357,7 @@
               await api('/api/admin/notices/' + n.id, { method: 'DELETE', adminPin: state.adminPin });
               if (state.noticeEditingId === n.id) state.noticeEditingId = null;
               toast('공지를 삭제했습니다.', 'ok');
-              await loadNotices();
+              await loadNotices({ auto: false });
               await renderAdminNotices();
             } catch (e) { toast(e.message, 'err'); }
           };
