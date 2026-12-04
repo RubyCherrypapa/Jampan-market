@@ -556,6 +556,99 @@ def test_admin_lists_hidden_stalls(client):
     assert [s["id"] for s in hidden["items"]] == [sid]
 
 
+def test_admin_can_hide_plain_stall_without_reports(client):
+    """신고가 한 건도 없는 일반 좌판도 관리자가 바로 숨기고, 다시 노출할 수 있다."""
+    seller = register_business(client, shop="도배상점").json()
+    sid = client.post("/api/stalls", headers=auth(seller["token"]),
+                      json={"shout": "도배 의심 일반 좌판", "url": "https://smartstore.naver.com/a/products/21"}).json()["stall"]["id"]
+    assert client.get("/api/stalls").json()["total"] == 1
+
+    # PIN 없이/틀린 PIN 은 401
+    assert client.post(f"/api/admin/stalls/{sid}/hide").status_code == 401
+    assert client.post(f"/api/admin/stalls/{sid}/hide", headers={"X-Admin-Pin": "0000"}).status_code == 401
+    # 숨김 전에는 그대로 노출
+    assert client.get("/api/stalls").json()["total"] == 1
+
+    hidden = client.post(f"/api/admin/stalls/{sid}/hide", headers=ADMIN)
+    assert hidden.status_code == 200, hidden.text
+    assert hidden.json()["hidden"] is True and hidden.json()["changed"] is True
+    # 일반 목록에서 사라지고, 관리자 목록에는 숨김으로 남는다
+    assert client.get("/api/stalls").json()["total"] == 0
+    hidden_list = client.get("/api/admin/stalls?status=hidden", headers=ADMIN).json()
+    assert [s["id"] for s in hidden_list["items"]] == [sid]
+    assert hidden_list["items"][0]["hidden"] is True
+
+    # 이미 숨김이어도 멱등 — 다시 눌러도 200
+    again = client.post(f"/api/admin/stalls/{sid}/hide", headers=ADMIN)
+    assert again.status_code == 200 and again.json()["changed"] is False
+
+    # 숨김 해제하면 다시 노출
+    assert client.post(f"/api/admin/stalls/{sid}/restore", headers=ADMIN).status_code == 200
+    assert client.get("/api/stalls").json()["total"] == 1
+    visible = client.get("/api/admin/stalls?status=visible", headers=ADMIN).json()
+    assert [s["id"] for s in visible["items"]] == [sid]
+    assert visible["items"][0]["hidden"] is False
+
+    # 신고가 쌓이지 않으므로 신고 탭에는 아무것도 없다
+    assert client.get("/api/admin/reports?status=open", headers=ADMIN).json()["items"] == []
+
+    # 없는 좌판은 404
+    assert client.post("/api/admin/stalls/99999/hide", headers=ADMIN).status_code == 404
+
+
+def test_admin_can_delete_hidden_plain_stall(client):
+    seller = register_business(client).json()["token"]
+    sid = client.post("/api/stalls", headers=auth(seller),
+                      json={"shout": "삭제할 좌판", "url": "https://smartstore.naver.com/a/products/22"}).json()["stall"]["id"]
+    assert client.post(f"/api/admin/stalls/{sid}/hide", headers=ADMIN).status_code == 200
+    assert client.delete(f"/api/admin/stalls/{sid}", headers=ADMIN).status_code == 200
+    assert client.get(f"/api/stalls/{sid}").status_code == 404
+    assert client.get("/api/admin/stalls", headers=ADMIN).json()["total"] == 0
+
+
+def test_admin_stalls_filter_by_user_and_query(client):
+    a = register_business(client, biz_no=make_biz_no("777777777"), shop="첫번째상회").json()
+    b = register_business(client, biz_no=make_biz_no("888888888"), shop="두번째상회").json()
+    a1 = _mk_stall(client, a["token"], shout="캥거루 워머", url="https://smartstore.naver.com/t/products/31")
+    a2 = _mk_stall(client, a["token"], shout="방한 링", url="https://smartstore.naver.com/t/products/32")
+    b1 = _mk_stall(client, b["token"], shout="수제 도마", url="https://smartstore.naver.com/t/products/33")
+    client.post(f"/api/admin/stalls/{a1}/hide", headers=ADMIN)
+
+    # 사업자별 필터
+    only_a = client.get(f"/api/admin/stalls?user_id={a['user']['id']}", headers=ADMIN).json()
+    assert sorted(s["id"] for s in only_a["items"]) == sorted([a1, a2])
+    assert only_a["total"] == 2
+    assert {s["user_id"] for s in only_a["items"]} == {a["user"]["id"]}
+    assert only_a["counts"] == {"all": 2, "visible": 1, "hidden": 1}
+
+    # 사업자 + 상태
+    hidden_a = client.get(f"/api/admin/stalls?user_id={a['user']['id']}&status=hidden", headers=ADMIN).json()
+    assert [s["id"] for s in hidden_a["items"]] == [a1]
+
+    # 제목·상점명·URL 검색
+    assert [s["id"] for s in client.get("/api/admin/stalls?q=도마", headers=ADMIN).json()["items"]] == [b1]
+    assert [s["id"] for s in client.get("/api/admin/stalls?q=두번째", headers=ADMIN).json()["items"]] == [b1]
+    assert [s["id"] for s in client.get("/api/admin/stalls?q=products/32", headers=ADMIN).json()["items"]] == [a2]
+    # 검색 + 사업자 조합
+    assert client.get(f"/api/admin/stalls?q=도마&user_id={a['user']['id']}", headers=ADMIN).json()["items"] == []
+    # LIKE 와일드카드는 글자 그대로(%) — 전부 잡지 않는다
+    assert client.get("/api/admin/stalls?q=%25", headers=ADMIN).json()["items"] == []
+    assert client.get("/api/admin/stalls?q=_", headers=ADMIN).json()["items"] == []
+
+    # 각 줄에 화면이 쓰는 필드가 다 있다
+    row = client.get("/api/admin/stalls?q=캥거루", headers=ADMIN).json()["items"][0]
+    for key in ("id", "user_id", "seller_name", "title", "category", "url",
+                "hidden", "reports", "clicks", "created_at"):
+        assert key in row
+    assert row["seller_name"] == "첫번째상회" and row["title"] == "캥거루 워머"
+    assert row["hidden"] is True and row["reports"] == 0 and row["clicks"] == 0
+
+    # 권한: PIN 없으면 목록도 못 본다
+    assert client.get("/api/admin/stalls?user_id=1").status_code == 401
+    # 없는 사업자 필터는 빈 목록
+    assert client.get("/api/admin/stalls?user_id=99999", headers=ADMIN).json()["items"] == []
+
+
 def test_admin_disabled_when_pin_not_configured(client, monkeypatch):
     import server
 
@@ -987,8 +1080,8 @@ def test_messages_are_private_to_the_target_seller(client):
     assert [m["id"] for m in only_a["items"]] == [msg_id]
 
 
-def test_app_version_is_1_0_9(client):
+def test_app_version_is_1_0_10(client):
     import server
 
-    assert server.APP_VERSION == "1.0.9"
-    assert client.get("/health").json()["version"] == "1.0.9"
+    assert server.APP_VERSION == "1.0.10"
+    assert client.get("/health").json()["version"] == "1.0.10"

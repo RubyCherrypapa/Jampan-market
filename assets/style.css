@@ -529,6 +529,41 @@ input,select,textarea{font-family:inherit;font-size:16px}
 .msg-read-tag{color:var(--green);border:1px solid #3f6b52}
 .msg-unread-tag{color:#1a0f0c;background:#f0b27a;border:1px solid #c98b52}
 
+/* ── 관리자 · 좌판 관리 ── */
+.stall-tools{display:flex;flex-direction:column;gap:8px;margin-bottom:10px}
+.stall-filters{display:flex;gap:6px;flex-wrap:wrap}
+.sfilter{
+  font-size:12px;font-weight:800;color:var(--dim);border:1px solid var(--line);
+  border-radius:9px;padding:6px 10px;background:var(--panel);
+}
+.sfilter b{font-weight:900;color:var(--gold);margin-left:2px}
+.sfilter.is-on{color:#1a1410;background:linear-gradient(180deg,var(--gold),#d6a95f);border-color:transparent}
+.sfilter.is-on b{color:#1a1410}
+.stall-search{height:40px;min-width:0}
+.stall-search input{font-size:13.5px}
+.stall-userbar{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;color:var(--dim);
+  border:1px solid #6a5222;border-radius:10px;padding:7px 10px;margin-bottom:10px;
+  background:linear-gradient(180deg,rgba(230,192,123,.10),var(--panel));
+}
+.stall-user-clear{
+  margin-left:auto;font-size:11.5px;font-weight:800;color:var(--gold);
+  border:1px solid var(--line);border-radius:7px;padding:3px 8px;background:var(--panel);
+}
+.stall-list{display:flex;flex-direction:column;gap:9px}
+.stall-row{border:1px solid var(--line);border-radius:12px;padding:11px 13px;background:var(--panel)}
+.stall-row.is-hidden{opacity:.72;border-style:dashed}
+.sr-top{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.sr-state{font-size:10.5px;font-weight:900;border-radius:6px;padding:2px 7px;white-space:nowrap}
+.sr-state.on{color:#132a1c;background:linear-gradient(180deg,#a8e8bf,#6cc78d)}
+.sr-state.off{color:#e9dcc2;background:#3a2f22;border:1px solid var(--line)}
+.sr-title{font-size:13.5px;font-weight:800;line-height:1.45;margin-top:6px;word-break:break-word}
+.sr-meta{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-top:5px;font-size:12.5px}
+.sr-shop{color:var(--text)}
+.sr-url{color:var(--blue);word-break:break-all}
+.sr-stats{margin-top:5px}
+.sr-acts{display:flex;gap:6px;margin-top:9px;flex-wrap:wrap}
+
 /* 반응형 */
 @media (max-width:980px){
   .hero{grid-template-columns:1fr;padding:22px}

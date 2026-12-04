@@ -84,6 +84,18 @@ curl -fsSL https://raw.githubusercontent.com/RubyCherrypapa/jampan-market/main/s
   배너를 닫아도 상단 `📢 공지` 버튼으로 언제든 다시 볼 수 있습니다.
 - 로그인/로그아웃하면 공지를 다시 불러옵니다(보이는 공지 범위가 달라지므로).
 
+### 좌판 관리 (관리자 전용)
+- 관리자 모드(`PIN` 입력) → **🏪 좌판 관리** 탭. **신고가 아직 안 쌓인 일반 좌판까지** 전부 보이고,
+  신고 여부와 상관없이 바로 숨기거나 삭제할 수 있습니다(도배 좌판 대응용).
+  - 상태 필터 **전체 / 노출중 / 숨김** + 숫자, **검색**(제목·상점명·링크·플랫폼, `%`·`_` 는 글자 그대로),
+    사업자별 필터 배지(`× 전체 보기` 로 해제).
+  - 각 좌판에 제목 · 상점명 · 카테고리 · 링크 · 클릭/신고 수 · 등록일 · 현재 상태(`노출중`/`숨김`)를 보여주고,
+    노출중이면 **🙈 숨김** · **🗑️ 삭제**, 숨김이면 **👁️ 숨김 해제** · **🗑️ 삭제**(확인 후).
+    숨김은 이미 숨어 있어도 그대로 200(멱등), 없는 좌판은 404 입니다.
+  - 숨기면 손님 목록(`/api/stalls`)에서 바로 빠지고, 숨김 해제하면 다시 나옵니다. 처리 후 관리자 목록과
+    메인 좌판 목록을 함께 새로 고칩니다.
+- **👥 입점 사업자** 탭의 각 사업자 행 **🏪 좌판(N개)** 버튼 → 그 사업자 좌판만 걸러 **🏪 좌판 관리** 탭으로 이동합니다.
+
 ### 쪽지 (관리자 → 개별 사업자)
 - 관리자 모드(`PIN` 입력) → **👥 입점 사업자** 탭에 가입한 사업자 목록이 뜹니다.
   상점명 · 국세청 확인 상태 · 휴대폰 · 사업자번호 · 등록 좌판 수(숨김 포함) · 가입일 · 보낸 쪽지 수를 보여주고,
@@ -127,7 +139,7 @@ curl -fsSL https://raw.githubusercontent.com/RubyCherrypapa/jampan-market/main/s
    사장님이 내용을 수정하면 신고가 처리되고 다시 노출됩니다.
 3. **관리자 모드**
    사이트 footer 의 `관리자` → PIN 입력.
-   신고 목록 확인, 어떤 좌판이든 즉시 삭제, 숨김 해제(복구), 신고 처리, 공지 관리, 방문통계.
+   신고 목록 확인·처리, **신고와 무관하게 어떤 좌판이든 숨김/숨김 해제/삭제**, 공지 관리, 방문통계, 입점 사업자 쪽지.
 
 ## API
 
@@ -158,8 +170,9 @@ curl -fsSL https://raw.githubusercontent.com/RubyCherrypapa/jampan-market/main/s
 | POST | `/api/admin/login` | 관리자 PIN 확인 (`X-Admin-Pin`) |
 | GET | `/api/admin/stats` | 방문통계 — 오늘/어제·최근 14일·누적 (`X-Admin-Pin` 필수) |
 | GET | `/api/admin/reports` | 신고 목록 |
-| GET | `/api/admin/stalls` | 전체/숨김 좌판 목록 |
+| GET | `/api/admin/stalls` | 좌판 전체 목록 — `status=all\|visible\|hidden`, `user_id`, `q`(제목·상점명·링크), `limit` (각 줄에 `title`·`seller_name`·`reports`·`counts` 포함) |
 | DELETE | `/api/admin/stalls/{id}` | 관리자 강제 삭제 |
+| POST | `/api/admin/stalls/{id}/hide` | 관리자 직접 숨김 (신고 무관·멱등, 없으면 404) |
 | POST | `/api/admin/stalls/{id}/restore` | 숨김 해제 |
 | POST | `/api/admin/reports/{id}/resolve` | 신고 처리 |
 | GET | `/api/admin/notices` | 공지 전체 목록 (활성/비활성 포함) |
@@ -180,7 +193,7 @@ JAMPAN_DB=./dev.db ADMIN_PIN=0514 python preview.py
 # → http://127.0.0.1:8099
 
 # 테스트
-cd server && python -m pytest tests -q     # 113개
+cd server && python -m pytest tests -q     # 116개
 ```
 
 화면만 따로 띄울 때는 `python3 -m http.server 8080` 후

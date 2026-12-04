@@ -3,7 +3,7 @@
    · 비회원: 카테고리별 좌판 조회 · 검색 · 상점 입장(새 탭) · 신고
    · 사업자: 좌판 등록·수정·삭제 + 카테고리 자동 분류
    · 개인: 휴대폰 가입 후 좌판 둘러보기
-   · 관리자: PIN 으로 신고 목록 확인 · 좌판 삭제/복구 · 공지 관리 · 방문통계 · 입점 사업자 목록·개별 쪽지
+   · 관리자: PIN 으로 신고 목록·전체 좌판 조회/숨김·해제/삭제 · 공지 관리 · 방문통계 · 입점 사업자 목록·개별 쪽지
    · 사업자: 내게 온 쪽지 확인(미읽음 자동 팝업)
 */
 (function () {
@@ -51,6 +51,9 @@
     msgUnread: 0,
     msgAutoShown: false,      // 이번 세션에서 쪽지 자동 팝업을 이미 띄웠는지
     sellerQ: '',              // 관리자 · 입점 사업자 검색어
+    stallQ: '',               // 관리자 · 좌판 관리 검색어
+    stallStatus: 'all',       // 관리자 · 좌판 관리 상태 필터(all/visible/hidden)
+    stallUser: null,          // 관리자 · 좌판 관리 사업자 필터 {id, name}
   };
 
   // ── 작은 도우미 ──────────────────────────────
@@ -1151,6 +1154,7 @@
     return (
       '<div class="admin-tabs">' +
         '<button class="atab' + (active === 'reports' ? ' is-on' : '') + '" data-atab="reports" type="button">🚨 신고</button>' +
+        '<button class="atab' + (active === 'stalls' ? ' is-on' : '') + '" data-atab="stalls" type="button">🏪 좌판 관리</button>' +
         '<button class="atab' + (active === 'sellers' ? ' is-on' : '') + '" data-atab="sellers" type="button">👥 입점 사업자</button>' +
         '<button class="atab' + (active === 'notices' ? ' is-on' : '') + '" data-atab="notices" type="button">📢 공지 관리</button>' +
         '<button class="atab' + (active === 'stats' ? ' is-on' : '') + '" data-atab="stats" type="button">📊 방문통계</button>' +
@@ -1165,14 +1169,22 @@
     });
     const out = root.querySelector('#adminOut');
     if (out) {
-      out.onclick = () => { state.adminPin = ''; closeModal(); toast('관리자 모드에서 나왔습니다.', 'info'); };
+      out.onclick = () => {
+        state.adminPin = '';
+        state.adminTab = 'reports';
+        state.stallQ = '';
+        state.stallStatus = 'all';
+        state.stallUser = null;
+        closeModal();
+        toast('관리자 모드에서 나왔습니다.', 'info');
+      };
     }
   }
 
   function openAdmin() {
     if (state.adminPin) return renderAdmin();
     openModal('관리자 모드', (
-      '<div class="form-msg info">서버에 설정된 <b>ADMIN_PIN</b> 을 입력해 주세요. 신고 목록 확인·좌판 삭제·복구, 공지 등록, 방문통계 확인, <b>입점 사업자 목록·개별 쪽지</b> 발송을 할 수 있습니다.</div>' +
+      '<div class="form-msg info">서버에 설정된 <b>ADMIN_PIN</b> 을 입력해 주세요. 신고 목록 확인·처리, <b>전체 좌판 조회·숨김/해제·삭제</b>, 공지 등록, 방문통계 확인, <b>입점 사업자 목록·개별 쪽지</b> 발송을 할 수 있습니다.</div>' +
       '<div class="field"><label for="pin">관리자 PIN</label>' +
       '<input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="••••"></div>' +
       '<div id="adminMsg"></div>' +
@@ -1199,6 +1211,7 @@
 
   async function renderAdmin(tab) {
     if (tab) state.adminTab = tab;
+    if (state.adminTab === 'stalls') return renderAdminStalls();
     if (state.adminTab === 'sellers') return renderAdminSellers();
     if (state.adminTab === 'notices') return renderAdminNotices();
     if (state.adminTab === 'stats') return renderAdminStats();
@@ -1354,6 +1367,152 @@
       });
     } catch (e) {
       openModal('관리자 모드', '<div class="form-msg err">' + esc(e.message) + '</div>');
+    }
+  }
+
+  // ── 관리자 · 좌판 관리 (신고와 무관하게 전체 좌판 숨김·해제·삭제) ──
+  function stallQuery() {
+    const qs = new URLSearchParams();
+    qs.set('status', state.stallStatus || 'all');
+    qs.set('limit', '300');
+    if (state.stallUser && state.stallUser.id) qs.set('user_id', String(state.stallUser.id));
+    const q = (state.stallQ || '').trim();
+    if (q) qs.set('q', q);
+    return qs.toString();
+  }
+
+  function stallFilterChip(id, label, n) {
+    return '<button class="sfilter' + (state.stallStatus === id ? ' is-on' : '') + '" data-sfilter="' + id + '" type="button">' +
+      label + ' <b>' + (n || 0) + '</b></button>';
+  }
+
+  function adminStallRow(s) {
+    const hidden = !!s.hidden;
+    const url = safeUrl(s.url);
+    return (
+      '<article class="stall-row' + (hidden ? ' is-hidden' : '') + '">' +
+        '<div class="sr-top">' +
+          '<span class="sr-state ' + (hidden ? 'off' : 'on') + '">' + (hidden ? '숨김' : '노출중') + '</span>' +
+          '<span class="small muted sr-id">#' + s.id + ' · ' + esc(s.category_label || '') + '</span>' +
+        '</div>' +
+        '<div class="sr-title">' + esc(s.title || '(제목 없음)') + '</div>' +
+        '<div class="sr-meta">' +
+          '<span class="sr-shop">🏪 ' + esc(s.seller_name || '알 수 없는 상점') + '</span>' +
+          (url
+            ? '<a class="sr-url" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(hostOf(s.url)) + ' ↗</a>'
+            : '<span class="sr-url">' + esc(s.url) + '</span>') +
+        '</div>' +
+        '<div class="sr-stats small muted">👣 클릭 ' + (s.clicks || 0) + ' · 🚨 신고 ' + (s.reports || 0) +
+          ' · ' + esc(String(s.created_at || '').slice(0, 10)) + '</div>' +
+        '<div class="sr-acts">' +
+          (hidden
+            ? '<button class="btn btn-primary btn-sm" data-stall-restore="' + s.id + '" type="button">👁️ 숨김 해제</button>'
+            : '<button class="btn btn-ghost btn-sm" data-stall-hide="' + s.id + '" type="button">🙈 숨김</button>') +
+          '<button class="btn btn-danger btn-sm" data-stall-del="' + s.id + '" type="button">🗑️ 삭제</button>' +
+        '</div>' +
+      '</article>'
+    );
+  }
+
+  // 숨김·해제·삭제 뒤 — 관리자 목록과 메인 좌판 목록을 함께 갱신합니다.
+  async function afterStallChange() {
+    renderAdminStalls();
+    try { await Promise.all([loadStalls(), loadMeta()]); renderCats(); } catch (e) { /* 화면은 그대로 */ }
+  }
+
+  async function renderAdminStalls(keepFocus) {
+    openModal('관리자 모드', '<p class="muted small">좌판을 불러오는 중…</p>');
+    try {
+      const data = await api('/api/admin/stalls?' + stallQuery(), { adminPin: state.adminPin });
+      const items = data.items || [];
+      const counts = data.counts || { all: 0, visible: 0, hidden: 0 };
+      const narrowed = !!(state.stallUser || (state.stallQ || '').trim());
+      const stLabel = state.stallStatus === 'hidden' ? ' · 숨김만' : (state.stallStatus === 'visible' ? ' · 노출중만' : '');
+
+      const head = adminTabs('stalls') +
+        '<div class="stall-tools">' +
+          '<div class="stall-filters">' +
+            stallFilterChip('all', '전체', counts.all) +
+            stallFilterChip('visible', '노출중', counts.visible) +
+            stallFilterChip('hidden', '숨김', counts.hidden) +
+          '</div>' +
+          '<label class="searchbox stall-search"><span aria-hidden="true">🔍</span>' +
+            '<input id="stallQ" type="search" placeholder="제목 · 상점명 · 링크 검색" autocomplete="off" value="' + esc(state.stallQ || '') + '"></label>' +
+        '</div>' +
+        (state.stallUser
+          ? '<div class="stall-userbar">🏪 <b>' + esc(state.stallUser.name || ('사업자 #' + state.stallUser.id)) + '</b> 사장님 좌판만 보는 중' +
+              '<button class="stall-user-clear" id="stallUserClear" type="button">× 전체 보기</button></div>'
+          : '') +
+        '<p class="small muted" id="stallSummary" style="margin:0 0 10px">' +
+          (narrowed ? '조건에 맞는 좌판 ' : '전체 좌판 ') + '<b style="color:var(--gold)">' + (data.total || 0) + '</b>개' +
+          (stLabel ? ' <span class="muted">' + stLabel + '</span>' : '') +
+        '</p>';
+
+      const list = items.length
+        ? items.map(adminStallRow).join('')
+        : '<div class="form-msg info">' + (narrowed ? '조건에 맞는 좌판이 없습니다.' : '아직 등록된 좌판이 없습니다.') + '</div>';
+
+      openModal('관리자 모드', head + '<div class="stall-list" id="stallList">' + list + '</div>', (root) => {
+        bindAdminTabs(root);
+        const input = root.querySelector('#stallQ');
+        if (input) {
+          let timer = null;
+          input.addEventListener('input', () => {
+            clearTimeout(timer);
+            timer = setTimeout(() => { state.stallQ = input.value; renderAdminStalls(true); }, 320);
+          });
+          if (keepFocus) {
+            input.focus();
+            const n = input.value.length;
+            try { input.setSelectionRange(n, n); } catch (e) { /* 구형 사파리 */ }
+          }
+        }
+        root.querySelectorAll('[data-sfilter]').forEach((b) => {
+          b.onclick = () => {
+            if (state.stallStatus === b.dataset.sfilter) return;
+            state.stallStatus = b.dataset.sfilter;
+            renderAdminStalls();
+          };
+        });
+        const clear = root.querySelector('#stallUserClear');
+        if (clear) clear.onclick = () => { state.stallUser = null; renderAdminStalls(); };
+
+        root.querySelectorAll('[data-stall-hide]').forEach((b) => {
+          b.onclick = async () => {
+            b.disabled = true;
+            try {
+              const res = await api('/api/admin/stalls/' + b.dataset.stallHide + '/hide', { method: 'POST', adminPin: state.adminPin });
+              toast(res.message || '좌판을 숨겼습니다.', 'ok');
+              await afterStallChange();
+            } catch (e) { b.disabled = false; toast(e.message, 'err'); }
+          };
+        });
+        root.querySelectorAll('[data-stall-restore]').forEach((b) => {
+          b.onclick = async () => {
+            b.disabled = true;
+            try {
+              await api('/api/admin/stalls/' + b.dataset.stallRestore + '/restore', { method: 'POST', adminPin: state.adminPin });
+              toast('다시 노출했습니다.', 'ok');
+              await afterStallChange();
+            } catch (e) { b.disabled = false; toast(e.message, 'err'); }
+          };
+        });
+        root.querySelectorAll('[data-stall-del]').forEach((b) => {
+          b.onclick = async () => {
+            const s = items.find((x) => String(x.id) === b.dataset.stallDel);
+            const name = s && s.title ? s.title : '좌판 #' + b.dataset.stallDel;
+            if (!confirm('“' + name + '” 을(를) 삭제할까요? 삭제하면 되돌릴 수 없습니다.')) return;
+            b.disabled = true;
+            try {
+              await api('/api/admin/stalls/' + b.dataset.stallDel, { method: 'DELETE', adminPin: state.adminPin });
+              toast('좌판을 삭제했습니다.', 'ok');
+              await afterStallChange();
+            } catch (e) { b.disabled = false; toast(e.message, 'err'); }
+          };
+        });
+      });
+    } catch (e) {
+      openModal('관리자 모드', adminTabs('stalls') + '<div class="form-msg err">' + esc(e.message) + '</div>', bindAdminTabs);
     }
   }
 
@@ -1530,6 +1689,7 @@
           '<span class="seller-k">가입일</span><span class="seller-v">' + esc(String(s.created_at || '').slice(0, 10)) + '</span>' +
         '</div>' +
         '<div class="seller-acts">' +
+          '<button class="btn btn-ghost btn-sm" type="button" data-stalls-of="' + s.id + '" data-stalls-name="' + esc(s.name) + '">🏪 좌판(' + (s.stall_count || 0) + ')</button>' +
           '<button class="btn btn-primary btn-sm" type="button" data-msg-to="' + s.id + '">✉️ 쪽지</button>' +
           (s.message_count ? '<span class="small muted">보낸 쪽지 ' + s.message_count + '통</span>' : '') +
         '</div>' +
@@ -1604,6 +1764,19 @@
             b.onclick = () => {
               const s = items.find((x) => String(x.id) === b.dataset.msgTo);
               if (s) openComposeMessage(s);
+            };
+          });
+          // 🏪 좌판(N) → 좌판 관리 탭에서 그 사업자 좌판만 보기
+          root.querySelectorAll('[data-stalls-of]').forEach((b) => {
+            b.onclick = () => {
+              const s = items.find((x) => String(x.id) === b.dataset.stallsOf);
+              state.stallUser = {
+                id: Number(b.dataset.stallsOf),
+                name: (s && s.name) || b.dataset.stallsName || '',
+              };
+              state.stallStatus = 'all';
+              state.stallQ = '';
+              renderAdmin('stalls');
             };
           });
         }

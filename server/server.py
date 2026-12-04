@@ -36,7 +36,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-APP_VERSION = "1.0.9"
+APP_VERSION = "1.0.10"
 
 # ────────────────────────────────────────────────────────────
 # 설정 (환경변수)
@@ -1367,9 +1367,13 @@ def require_admin(request: FastAPIRequest, x_admin_pin: Optional[str] = Header(d
     if not ADMIN_PIN:
         raise bad("관리자 기능이 꺼져 있습니다. 서버 설정(ADMIN_PIN)을 확인해 주세요.", 503)
     ip = client_ip(request)
-    if not rate_limit(f"admin:{ip}", 20, 600):
+    # 정상 관리자 화면은 탭 이동·좌판 숨김/삭제로 요청이 잦습니다(창을 넓게).
+    # 대신 PIN 이 틀린 시도는 따로 20회/10분 으로 조여 무차별 대입을 막습니다.
+    if not rate_limit(f"admin:{ip}", 240, 60):
         raise bad("시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.", 429)
     if not x_admin_pin or not hmac.compare_digest(str(x_admin_pin), ADMIN_PIN):
+        if not rate_limit(f"admin-bad:{ip}", 20, 600):
+            raise bad("시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.", 429)
         raise bad("관리자 PIN이 맞지 않습니다.", 401)
 
 
@@ -1480,25 +1484,110 @@ def admin_reports(
     return {"ok": True, "items": items}
 
 
+def admin_stall_row(r: sqlite3.Row) -> Dict[str, Any]:
+    """관리자 좌판 관리용 한 줄 — 제목·상점명·링크·상태·신고·클릭을 한 번에 봅니다."""
+    reports = int(r["report_count"] or 0)
+    return {
+        "id": r["id"],
+        "user_id": r["user_id"],
+        "seller_name": r["shop"],
+        "title": r["shout"],
+        "shout": r["shout"],
+        "shop": r["shop"],
+        "shop_kind": r["shop_kind"],
+        "biz_status": r["biz_status"],
+        "category": r["category"],
+        "category_label": CATEGORY_LABELS.get(r["category"], "기타"),
+        "url": r["url"],
+        "platform": r["platform"],
+        "hidden": bool(r["hidden"]),
+        "reports": reports,
+        "report_count": reports,
+        "clicks": int(r["clicks"] or 0),
+        "created_at": r["created_at"],
+        "updated_at": r["updated_at"],
+    }
+
+
 @app.get("/api/admin/stalls")
 def admin_stalls(
     request: FastAPIRequest,
     status: str = Query(default="all"),
+    user_id: Optional[int] = Query(default=None, ge=1),
+    q: Optional[str] = Query(default=None),
     limit: int = Query(default=100, ge=1, le=300),
     x_admin_pin: Optional[str] = Header(default=None),
 ) -> Dict[str, Any]:
+    """관리자 전용 좌판 관리 — 신고 여부와 상관없이 모든 좌판을 봅니다.
+    status(all|visible|hidden) · user_id(특정 사업자) · q(제목·상점명·링크) 로 좁혀 볼 수 있습니다."""
     require_admin(request, x_admin_pin)
-    clause = ""
+    where: List[str] = []
+    params: List[Any] = []
+    if user_id:
+        where.append("s.user_id = ?")
+        params.append(user_id)
+    if (q or "").strip():
+        like = _like_pattern(q)
+        where.append(
+            "(s.shout like ? escape '\\' or u.name like ? escape '\\'"
+            " or s.url like ? escape '\\' or coalesce(s.platform,'') like ? escape '\\')"
+        )
+        params += [like, like, like, like]
+    base = ("where " + " and ".join(where)) if where else ""
+
+    def _with(cond: str) -> str:
+        return (base + " and " + cond) if base else ("where " + cond)
+
     if status == "hidden":
-        clause = "where s.hidden = 1"
+        clause = _with("s.hidden = 1")
     elif status == "visible":
-        clause = "where s.hidden = 0"
+        clause = _with("s.hidden = 0")
+    else:
+        status = "all"
+        clause = base
+
     with db() as conn:
         rows = conn.execute(
-            STALL_SELECT + f" {clause} order by s.id desc limit ?", (limit,)
+            STALL_SELECT + f" {clause} order by s.id desc limit ?", params + [limit]
         ).fetchall()
-        total = conn.execute("select count(*) c from stalls").fetchone()["c"]
-    return {"ok": True, "total": total, "items": [stall_row(r) for r in rows]}
+        counts = {"all": 0, "visible": 0, "hidden": 0}
+        for r in conn.execute(
+            f"select s.hidden h, count(*) c from stalls s join users u on u.id = s.user_id"
+            f" {base} group by s.hidden",
+            params,
+        ).fetchall():
+            counts["hidden" if r["h"] else "visible"] = int(r["c"] or 0)
+        counts["all"] = counts["visible"] + counts["hidden"]
+    return {
+        "ok": True,
+        "status": status,
+        "user_id": user_id,
+        "q": (q or "").strip(),
+        "total": counts[status if status in counts else "all"],
+        "counts": counts,
+        "items": [admin_stall_row(r) for r in rows],
+    }
+
+
+@app.post("/api/admin/stalls/{stall_id}/hide")
+def admin_hide_stall(
+    stall_id: int,
+    request: FastAPIRequest,
+    x_admin_pin: Optional[str] = Header(default=None),
+) -> Dict[str, Any]:
+    """신고가 없어도 관리자가 직접 좌판을 숨깁니다. 이미 숨어 있으면 그대로 둡니다(멱등)."""
+    require_admin(request, x_admin_pin)
+    with db() as conn:
+        row = conn.execute("select id, hidden from stalls where id=?", (stall_id,)).fetchone()
+        if not row:
+            raise bad("좌판을 찾을 수 없습니다.", 404)
+        changed = not row["hidden"]
+        if changed:
+            conn.execute(
+                "update stalls set hidden=1, updated_at=? where id=?", (iso(now_utc()), stall_id)
+            )
+    message = f"좌판 #{stall_id} 를 숨겼습니다." if changed else f"좌판 #{stall_id} 는 이미 숨김 상태입니다."
+    return {"ok": True, "changed": changed, "hidden": True, "message": message}
 
 
 @app.delete("/api/admin/stalls/{stall_id}")
