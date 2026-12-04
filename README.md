@@ -182,6 +182,11 @@ cd server && python -m pytest tests -q     # 106개
   ```bash
   sudo curl -fsSL https://raw.githubusercontent.com/RubyCherrypapa/Jampan-market/main/server/server.py -o /opt/jampan-api/server.py && sudo systemctl restart jampan-api && sleep 1 && curl -fsS https://129-203-181-176.sslip.io/market-api/health
   ```
+- **1인당 좌판 3개만 켜기** (코드 교체 없이 `.env` 한 줄). 구버전 서버 코드도 이 값을 읽으므로
+  이 한 줄이면 바로 적용됩니다.
+  ```bash
+  sudo sed -i 's/^MAX_STALLS_PER_USER=.*/MAX_STALLS_PER_USER=3/' /opt/jampan-api/.env && sudo systemctl restart jampan-api && sleep 1 && curl -fsS https://129-203-181-176.sslip.io/market-api/api/meta | grep -o '"max_stalls_per_user":[0-9]*'
+  ```
 - **코드 + 설정 함께 갱신** (예: 1인당 좌판 3개 제한). `.env` 의 `MAX_STALLS_PER_USER` 까지 3으로 바꾸고 재시작한 뒤,
   `/api/meta` 가 `"max_stalls_per_user":3` 을 내려주는지 확인합니다.
   ```bash
